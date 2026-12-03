@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
@@ -199,6 +200,27 @@ class GhostSafety:
         )
         return overlap if overlap.width > 0.003 and overlap.height > 0.003 else None
 
+    @staticmethod
+    def eye_route(detail: str):
+        text = re.sub(r"\s+", "", detail).replace("钟道抓鬼", "钟馗抓鬼")
+        return re.search(
+            r"(?:钟馗抓鬼|捉鬼|抓鬼)[(（]?(第\d+个)?[)）]?[:：]?去"
+            r"([^\W\d_]+?)([0-9][0-9,，.．、]*)(附近|处)抓",
+            text,
+        )
+
+    def eye_change(self, before: str, after: str) -> str | None:
+        old, new = self.eye_route(before), self.eye_route(after)
+        if not old or not new or old.group(1, 2) != new.group(1, 2):
+            return None
+        old_coord = self.r._extract_ghost_coordinate(old.group(0))
+        new_coord = self.r._extract_ghost_coordinate(new.group(0))
+        if old_coord is not None and new_coord is not None and old_coord != new_coord:
+            return "坐标变化"
+        if old.group(4) == "附近" and new.group(4) == "处":
+            return "附近抓变为处抓"
+        return None
+
     def open_eye(self, step: dict) -> None:
         image = self.r.frame_source.latest(max_age=0.3).image
         before = self.task_text(image)
@@ -231,14 +253,13 @@ class GhostSafety:
             deadline = time.monotonic() + float(step.get("verify_timeout", 3.2))
             while not self.r.stop_event.is_set() and time.monotonic() < deadline:
                 detail = self.task_text(self.r.frame_source.latest(max_age=0.3).image)
-                after = self.r._extract_ghost_coordinate(detail)
-                if after is not None and after != coord and self.r._looks_like_opened_eye_coordinate(detail):
+                if self.eye_change(before, detail):
                     # A previous task's precise coordinate may remain in the video buffer.
                     confirmed = self.task_text(self.fresh())
-                    confirmed_coord = self.r._extract_ghost_coordinate(confirmed)
-                    if confirmed_coord != coord and self.r._looks_like_opened_eye_coordinate(confirmed):
+                    reason = self.eye_change(before, confirmed)
+                    if reason:
                         self.r._set_flags_from_ocr_detail(step, confirmed)
-                        self.r.log(f"开眼确认成功 {coord}->{confirmed_coord}，ADB复核通过")
+                        self.r.log(f"开眼确认成功：{reason}，ADB复核通过")
                         return
                 self.r._interruptible_wait(float(step.get("verify_interval", 0.25)))
             if self.r.stop_event.is_set():
@@ -246,9 +267,10 @@ class GhostSafety:
             image = self.fresh()
             detail = self.task_text(image)
             after = self.r._extract_ghost_coordinate(detail)
-            if self.r._looks_like_opened_eye_coordinate(detail) and after != coord:
+            reason = self.eye_change(before, detail)
+            if reason:
                 self.r._set_flags_from_ocr_detail(step, detail)
-                self.r.log(f"开眼ADB兜底确认成功 {coord}->{after}")
+                self.r.log(f"开眼ADB兜底确认成功：{reason}")
                 return
             box = self.eye_icon(image, step)
             # Only retry when the same unopened task and the same icon are visible.

@@ -149,6 +149,21 @@ class SafetyTests(unittest.TestCase):
         self.assertTrue(self.r.flags["need_fly_mount_for_ghost"])
         self.assertFalse(self.r.flags["fly_station_after_battle"])
 
+    def test_eye_accepts_route_word_change_without_coordinate_separator(self):
+        self.image = {"hud": True, "eye": True, "text": "捉鬼 钟道抓鬼 (第10个) 去江南野外19,117附近抓"}
+        self.r._region_click.side_effect = lambda step: self.image.update(
+            text="捉鬼 钟馗抓鬼（第10个）：去江南野外877处抓"
+        )
+        self.s.open_eye(self.s.step("eye"))
+        self.r._region_click.assert_called_once()
+        self.s.fresh.assert_called_once()
+
+    def test_eye_coordinate_change_alone_requires_same_route(self):
+        before = "捉鬼 钟馗抓鬼（第10个）：去江南野外19,117附近抓"
+        self.assertTrue(self.s.eye_change(before, before.replace("19,117", "8,77")))
+        self.assertIsNone(self.s.eye_change(before, before.replace("第10个", "第9个").replace("附近", "处")))
+        self.assertIsNone(self.s.eye_change(before, before.replace("江南野外", "花果山").replace("附近", "处")))
+
     def test_eye_retry_requires_unchanged_task_and_visible_icon(self):
         self.image = {"hud": True, "eye": True, "text": "捉鬼 去建邺城123,57附近抓野鬼"}
         with self.assertRaises(GhostRecoveryRequired):
