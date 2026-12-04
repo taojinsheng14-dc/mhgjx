@@ -44,6 +44,7 @@ class SafetyTests(unittest.TestCase):
         self.s.normal_hud = lambda im: im.get("hud", False)
         self.s.nonbattle_item = lambda im: im.get("item", False)
         self.s.flag_window = lambda im: im.get("flag", False)
+        self.s.station_flag_window = lambda im: im.get("station_map", False)
         self.s.role_match = lambda im, role: SimpleNamespace(confidence=1) if im.get(role) else None
         self.s.task_text = lambda im: im.get("text", "")
         self.box = RelativeRegion(0.52, 0.80, 0.53, 0.82)
@@ -262,9 +263,15 @@ class SafetyTests(unittest.TestCase):
 
     def test_unowned_flag_window_does_not_trigger_station(self):
         self.image = {"flag": True}
-        with self.assertRaisesRegex(TimeoutError, "无法确认"):
+        with self.assertRaisesRegex(TimeoutError, "未确认红旗"):
             self.s.recover(self.s.roles["activity"], "test")
         self.r._region_click.assert_not_called()
+
+    def test_station_map_confirms_without_title(self):
+        self.r.flags["fly_station_after_battle"] = True
+        self.image = {"station_map": True}
+        self.assertTrue(self.s.before(self.s.step("station")))
+        self.s.fresh.assert_called_once()
 
     def test_recovery_missing_task_is_not_assumed_empty(self):
         self.image = {"hud": True, "text": "任务"}

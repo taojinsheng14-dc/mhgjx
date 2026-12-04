@@ -78,6 +78,12 @@ class GhostSafety:
     def flag_window(self, image):
         return self.match(image, "flag_map_title.png", [0.15, 0.0, 0.90, 0.40], 0.84)
 
+    def station_flag_window(self, image):
+        template = "station_red_map.png"
+        if not (self.r.templates_dir / template).is_file():
+            return None
+        return self.match(image, template, [1248 / 2608, 828 / 1200, 1372 / 2608, 927 / 1200], 0.92)
+
     def task_text(self, image):
         step = self.step("eye")
         region = RelativeRegion.from_ltrb(*step["search_region"])
@@ -374,8 +380,10 @@ class GhostSafety:
         return all(abs(a - b) <= cls.REGIONAL_MARKER_TOLERANCE for a, b in zip(actual, expected))
 
     def open_station_flag(self) -> None:
+        if not (self.r.templates_dir / "station_red_map.png").is_file():
+            raise TimeoutError("缺少本机红旗驿站地图模板，未开旗")
         image = self.fresh()
-        if self.flag_window(image) or not self.normal_world(image):
+        if self.station_flag_window(image) or self.flag_window(image) or not self.normal_world(image):
             raise TimeoutError("回驿站前未确认正常画面，不点击红旗")
         match = self.match(image, "红旗.png", [0.475, 0.755, 0.885, 0.855], 0.92)
         if not match:
@@ -390,14 +398,12 @@ class GhostSafety:
             return
         deadline = time.monotonic() + 2.0
         while not self.r.stop_event.is_set() and time.monotonic() < deadline:
-            if self.flag_window(self.r.frame_source.latest(max_age=0.3).image):
-                # A positive cached title is not permission to click an old window.
-                if self.flag_window(self.fresh()):
-                    self.r.log("合成旗窗口已确认，允许在用户驿站范围内点击")
-                    return
+            if self.station_flag_window(self.fresh()):
+                self.r.log("红旗驿站地图已确认，允许在用户驿站范围内点击")
+                return
             self.r._interruptible_wait(0.15)
         if not self.r.stop_event.is_set():
-            self.fail(step, "未确认合成旗窗口，禁止点击驿站坐标")
+            self.fail(step, "未确认红旗驿站地图，禁止点击驿站坐标")
 
     def empty_task_list(self, image, detail: str) -> bool:
         # Require visible normal HUD and two untouched inventory controls too.
@@ -421,7 +427,7 @@ class GhostSafety:
 
     def verify_station(self, step: dict) -> None:
         image = self.fresh()
-        if self.flag_window(image):
+        if self.station_flag_window(image) or self.flag_window(image):
             self.fail(step, "点击驿站后合成旗窗口仍存在，需要有限恢复")
         elif self.battle(image) or self.activity(image) or not self.normal_world(image):
             self.fail(step, "点击驿站后尚未确认正常游戏画面")
@@ -445,12 +451,14 @@ class GhostSafety:
         if self.role_match(image, "fight"):
             self.r.log("鬼的战斗对话已出现，恢复到战斗按钮")
             return self.roles["fight"]
-        if self.flag_window(image):
+        if self.station_flag_window(image):
             if not self.flag_open_requested:
                 raise TimeoutError("存在合成旗窗口，但无法确认由当前流程打开，暂停人工处理")
             self.r.flags["fly_station_after_battle"] = True
             self.r.log("当前流程的合成旗窗口仍在，恢复驿站点击")
             return self.roles["station"]
+        if self.flag_window(image):
+            raise TimeoutError("检测到旗窗，但未确认红旗驿站地图，不点击驿站")
         if self.activity(image):
             # Safe close is performed by the transit-aware wait, never a floor tap.
             if failed_index >= self.roles["accept"] and self.close_at:
