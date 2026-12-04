@@ -111,29 +111,15 @@
       "on_timeout": "pause"
     },
     {
-      "type": "region_click",
-      "label": "落地后点击NPC",
-      "pixel_point": [
-        1167,
-        501
-      ],
-      "screen_size": [
-        2608,
-        1200
-      ],
-      "point": [
-        0.44746932515337423,
-        0.4175
-      ],
+      "type": "wait_template_click",
+      "label": "落地后识别飞贼NPC并点击身体",
+      "template": "飞贼npc头.png",
+      "threshold": 0.92,
+      "timeout": 8.0,
+      "interval": 0.25,
+      "search_region": [0.3834, 0.2667, 0.4985, 0.4667],
+      "click_offset": [-10.5, 54.5],
       "drift_px": 0,
-      "use_click_region": false,
-      "region": [
-        0.44746932515337423,
-        0.4175,
-        0.44746932515337423,
-        0.4175
-      ],
-      "padding_ratio": 0.0,
       "pre_delay": [
         0.2,
         0.6
