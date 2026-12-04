@@ -25,6 +25,7 @@ class GhostSafety:
     """
 
     REGIONAL_LANDINGS = ((23, 101), (229, 108), (406, 55), (535, 109), (628, 72))
+    REGIONAL_MARKER_TOLERANCE = 4
 
     def __init__(self, runner: WorkflowRunner, steps: list[dict], options: dict):
         self.r = runner
@@ -335,13 +336,15 @@ class GhostSafety:
             raise TimeoutError("快捷栏未找到境外旗，未点击")
         self.r._click_match(match, {"label": f"{label}打开境外旗", "click_offset": [0, 0], "drift_px": 0})
         left, top, right, bottom = expected_box
-        roi = [(left - 4) / 2608, (top - 4) / 1200, (right + 4) / 2608, (bottom + 4) / 1200]
+        margin = self.REGIONAL_MARKER_TOLERANCE + 2
+        roi = [(left - margin) / 2608, (top - margin) / 1200,
+               (right + margin) / 2608, (bottom + margin) / 1200]
         deadline = time.monotonic() + 5
         while not self.r.stop_event.is_set() and time.monotonic() < deadline:
             image = self.fresh()
             if self.flag_window(image):
                 match = self.match(image, red, roi, 0.95)
-                if match and match.pixel_box == expected_box:
+                if match and self.regional_marker_matches(match.pixel_box, expected_box):
                     self.r._click_match(match, {"label": f"{label}传送红点", "click_offset": [0, 0], "drift_px": 0})
                     break
             self.r._interruptible_wait(0.25)
@@ -363,6 +366,10 @@ class GhostSafety:
             self.r._interruptible_wait(0.35)
         if not self.r.stop_event.is_set():
             raise TimeoutError(f"{label}传送后未确认大唐境外{landing}，不点击任务、不补传送")
+
+    @classmethod
+    def regional_marker_matches(cls, actual, expected) -> bool:
+        return all(abs(a - b) <= cls.REGIONAL_MARKER_TOLERANCE for a, b in zip(actual, expected))
 
     def require_flag_window(self, step: dict) -> None:
         if not self.r.flags.get("fly_station_after_battle"):

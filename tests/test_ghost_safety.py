@@ -148,6 +148,11 @@ class SafetyTests(unittest.TestCase):
         self.s.teleport_wuzhuang.assert_not_called()
         self.s.teleport_regional.assert_not_called()
 
+    def test_regional_marker_accepts_observed_window_shift(self):
+        expected = (1511, 610, 1539, 638)
+        self.assertTrue(self.s.regional_marker_matches((1511, 612, 1539, 640), expected))
+        self.assertFalse(self.s.regional_marker_matches((1511, 615, 1539, 643), expected))
+
     def test_regional_ghost_teleports_before_existing_flight_step(self):
         self.s.teleport_regional = Mock()
         self.r.flag_details["need_fly_mount_for_ghost"] = "捉鬼 去大唐境外400,60处抓野鬼"
