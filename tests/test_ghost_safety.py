@@ -129,6 +129,23 @@ class SafetyTests(unittest.TestCase):
         self.r._region_click.assert_not_called()
         self.r._click_match.assert_not_called()
 
+    def test_wuzhuang_replaces_flight_without_changing_station_flag(self):
+        self.s.teleport_wuzhuang = Mock()
+        self.r.flag_details["need_fly_mount_for_ghost"] = "捉鬼 去五庄观8,77处抓野鬼"
+        self.r.flags.update(need_fly_mount_for_ghost=True, fly_station_after_battle=False)
+        step = self.s.step("fly_on")
+        self.assertFalse(self.s.before(step))
+        self.s.after(step)
+        self.s.teleport_wuzhuang.assert_called_once()
+        self.assertFalse(self.s.fly_on_sent)
+        self.assertFalse(self.r.flags["fly_station_after_battle"])
+
+    def test_other_map_keeps_flight_step(self):
+        self.s.teleport_wuzhuang = Mock()
+        self.r.flag_details["need_fly_mount_for_ghost"] = "捉鬼 去大唐境外8,77处抓野鬼"
+        self.assertTrue(self.s.before(self.s.step("fly_on")))
+        self.s.teleport_wuzhuang.assert_not_called()
+
     def test_existing_precise_task_does_not_consume_eye(self):
         self.image = {"hud": True, "text": "捉鬼 去大唐境外123,57处抓野鬼"}
         self.s.open_eye(self.s.step("eye"))

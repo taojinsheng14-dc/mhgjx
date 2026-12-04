@@ -105,6 +105,13 @@ class GhostSafety:
         if role == "eye":
             self.open_eye(step)
             return False
+        if role == "fly_on":
+            detail = self.r.flag_details.get("need_fly_mount_for_ghost", "")
+            route = self.eye_route(detail)
+            if route and route.group(2) == "五庄观":
+                self.r.flags["need_fly_mount_for_ghost"] = False
+                self.teleport_wuzhuang()
+                return False
         if role == "station":
             self.require_flag_window(step)
         return True
@@ -279,6 +286,46 @@ class GhostSafety:
                 continue
             self.fail(step, f"开眼未确认成功，停止重复消耗；before={coord}, after={after}, OCR={detail!r}")
             return
+
+    def teleport_wuzhuang(self) -> None:
+        flag = "境外旗.png"
+        red = "武装传送红点.png"
+        for template in (flag, red, "flag_map_title.png"):
+            if not (self.r.templates_dir / template).is_file():
+                raise TimeoutError(f"五庄观传送缺少本机模板：{template}")
+        image = self.fresh()
+        if image.shape[:2] != (1200, 2608) or self.flag_window(image) or not self.normal_world(image):
+            raise TimeoutError("五庄观传送前画面未确认，未点境外旗")
+        match = self.match(image, flag, [1250 / 2608, 910 / 1200, 2310 / 2608, 1025 / 1200], 0.95)
+        if not match:
+            raise TimeoutError("快捷栏未找到境外旗，未点击")
+        self.r._click_match(match, {"label": "五庄观打开境外旗", "click_offset": [0, 0], "drift_px": 0})
+        deadline = time.monotonic() + 5
+        while not self.r.stop_event.is_set() and time.monotonic() < deadline:
+            image = self.fresh()
+            if self.flag_window(image):
+                match = self.match(image, red, [0.80, 0.47, 0.83, 0.50], 0.95)
+                if match and match.pixel_box == (2103, 575, 2128, 584):
+                    self.r._click_match(match, {"label": "五庄观传送红点", "click_offset": [0, 0], "drift_px": 0})
+                    break
+            self.r._interruptible_wait(0.25)
+        else:
+            if self.r.stop_event.is_set():
+                return
+            raise TimeoutError("五庄观红点未在预期旗窗位置确认，未传送")
+        deadline = time.monotonic() + 10
+        hud = RelativeRegion.from_ltrb(0.115, 0.02, 0.225, 0.135)
+        while not self.r.stop_event.is_set() and time.monotonic() < deadline:
+            image = self.fresh()
+            if not self.flag_window(image):
+                detail = self.r._ocr_image_detail(image, hud, 0.4)
+                text = re.sub(r"\s+", "", detail)
+                if "大唐境外" in text and re.search(r"(?<!\d)628[,，.．、]72(?!\d)", text):
+                    self.r.log("五庄观传送已确认：大唐境外(628,72)，继续任务寻路")
+                    return
+            self.r._interruptible_wait(0.35)
+        if not self.r.stop_event.is_set():
+            raise TimeoutError("五庄观传送后未确认大唐境外(628,72)，不点击任务、不补传送")
 
     def require_flag_window(self, step: dict) -> None:
         if not self.r.flags.get("fly_station_after_battle"):
