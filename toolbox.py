@@ -23,7 +23,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from scrcpy_human_automation import AdbDevice, GameStateMachine, TemplateMatcher  # noqa: E402
-from scrcpy_human_automation.frame_source import ScrcpyVideoFrameSource  # noqa: E402
+from scrcpy_human_automation.frame_source import AdbFrameSource, ScrcpyVideoFrameSource  # noqa: E402
 from scrcpy_human_automation.humanizer import RelativeRegion  # noqa: E402
 from scrcpy_human_automation.runner import WorkflowRunner  # noqa: E402
 
@@ -2071,10 +2071,11 @@ class ToolboxApp(tk.Tk):
         self._log(f"测试开旗：{template.name}，只点一次，不传送")
 
         def task() -> None:
-            source = None
             try:
-                source = ScrcpyVideoFrameSource(self.device)
-                image = source.latest(max_age=0.3).image
+                source = AdbFrameSource(self.device, cache_ttl=0)
+                started = time.monotonic()
+                image = source.latest().image
+                capture_ms = (time.monotonic() - started) * 1000
                 if image.shape[:2] != (1200, 2608):
                     self._thread_log("测试开旗：画面不是 2608×1200，未点击")
                     return
@@ -2097,20 +2098,31 @@ class ToolboxApp(tk.Tk):
                 x1, y1, x2, y2 = match.pixel_box
                 x, y = (x1 + x2) // 2, (y1 + y2) // 2
                 self.device.tap(x, y)
-                self._thread_log(f"测试开旗：点击 ({x},{y})，框={match.pixel_box}，分数={match.confidence:.3f}，匹配 {ms:.0f}ms")
+                tapped_at = time.monotonic()
+                self._thread_log(f"测试开旗：点击 ({x},{y})，框={match.pixel_box}，分数={match.confidence:.3f}，截图 {capture_ms:.0f}ms，匹配 {ms:.0f}ms")
+                left, top = max(0, x1 - 20), max(0, y1 - 20)
+                crop = image[top:y2 + 20, left:x2 + 20]
+                marked = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
+                cv2.rectangle(marked, ((x1-left)*3, (y1-top)*3), ((x2-left)*3-1, (y2-top)*3-1), (0, 255, 255), 2)
+                cv2.drawMarker(marked, ((x-left)*3, (y-top)*3), (0, 255, 255), cv2.MARKER_CROSS, 30, 2)
+                path = self.logs_dir / f"flag_click_{datetime.now():%Y%m%d_%H%M%S_%f}.png"
+                ok, encoded = cv2.imencode(".png", marked)
+                if ok:
+                    try:
+                        path.write_bytes(encoded.tobytes())
+                        self._thread_log(f"测试开旗落点图：{path}")
+                    except OSError as exc:
+                        self._thread_log(f"测试开旗落点图未保存：{exc}")
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
                     time.sleep(0.2)
-                    if window_open(source.latest(max_age=0.3).image):
+                    if window_open(source.latest().image):
                         self._flag_test_template = template
-                        self._thread_log("测试开旗：确认开窗。关闭窗口后可再次测试。")
+                        self._thread_log(f"测试开旗：确认开窗（点击后 {(time.monotonic()-tapped_at)*1000:.0f}ms）。关闭窗口后可再次测试。")
                         return
                 self._thread_log("测试开旗：已点旗，但未确认开窗；未补点。")
             except Exception as exc:
                 self._thread_log(f"测试开旗失败：{exc}")
-            finally:
-                if source is not None:
-                    source.close()
 
         self.worker = threading.Thread(target=task, daemon=True)
         self.worker.start()
