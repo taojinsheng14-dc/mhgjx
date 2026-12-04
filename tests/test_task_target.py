@@ -62,10 +62,11 @@ class TaskTargetTests(unittest.TestCase):
         self.assertIsNone(task_body_box(image, result, "皇宫飞贼"))
 
     def test_palace_title_ocr_alias_requires_route_coordinates(self):
-        image, result = self.scene(["几宫飞贼", "师门任务"])
-        self.assertIsNone(task_body_box(image, result, "皇宫飞贼"))
-        result[1] = (result[1][0], "药去大唐境外的（37,33）", .847)
-        self.assertEqual(task_body_box(image, result, "皇宫飞贼")[1], 40)
+        for heading in ("几宫飞贼", "皇宫飞", "贼"):
+            image, result = self.scene([heading, "师门任务"])
+            self.assertIsNone(task_body_box(image, result, "皇宫飞贼"))
+            result[1] = (result[1][0], "药去大唐境外的（37,33）", .847)
+            self.assertEqual(task_body_box(image, result, "皇宫飞贼")[1], 40)
 
     def test_timeout_or_stop_never_clicks(self):
         runner = SimpleNamespace(stop_event=threading.Event(), _region_click=Mock(), _handle_timeout=Mock())

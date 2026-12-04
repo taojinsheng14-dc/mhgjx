@@ -23,8 +23,13 @@ def task_body_box(image, result, title, min_confidence=0.70):
         is_heading = np.mean((green > 100) & (green > red * 1.35) & (green > blue * 1.35)) > 0.08
         normalized = re.sub(r"\s+", "", str(text))
         lines.append((left, top, right, bottom, normalized, is_heading, float(confidence)))
-    accepted_titles = {title, "几宫飞贼"} if title == "皇宫飞贼" else {title}
-    matches = [line for line in lines if line[4] in accepted_titles and line[5] and line[6] >= min_confidence]
+    def matches_title(line):
+        text = line[4]
+        return text == title or (
+            title == "皇宫飞贼" and "师门" not in text and any(char in text for char in "飞贼")
+        )
+
+    matches = [line for line in lines if line[5] and line[6] >= min_confidence and matches_title(line)]
     if len(matches) != 1:
         return None
     heading = matches[0]
@@ -37,7 +42,7 @@ def task_body_box(image, result, title, min_confidence=0.70):
     if not bodies:
         return None
     if heading[4] != title:
-        # The observed OCR alias needs independent evidence in its own task row.
+        # A partial heading needs independent evidence in its own task row.
         bodies = [line for line in bodies if re.search(r"\d{1,3}[,，、.]\d{1,3}", line[4])]
         if not bodies:
             return None
