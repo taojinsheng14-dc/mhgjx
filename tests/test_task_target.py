@@ -48,6 +48,19 @@ class TaskTargetTests(unittest.TestCase):
         result[0] = (result[0][0], "皇宫飞贼", .69)
         self.assertIsNone(task_body_box(image, result, "皇宫飞贼"))
 
+    def test_weak_next_heading_still_blocks_next_body(self):
+        image, result = self.scene(["皇宫飞贼", "师门任务"])
+        image[65:115] = image[160:210].copy()
+        result = [result[0],
+                  ([[10,65],[150,65],[150,85],[10,85]], "师门任务", .67),
+                  ([[10,95],[300,95],[300,115],[10,115]], "前去任务地点", .99)]
+        self.assertIsNone(task_body_box(image, result, "皇宫飞贼"))
+
+    def test_missed_next_heading_does_not_use_visible_shimen_text(self):
+        image, result = self.scene(["皇宫飞贼"])
+        result[1] = (result[1][0], "新的一天，回师门看看", .99)
+        self.assertIsNone(task_body_box(image, result, "皇宫飞贼"))
+
     def test_timeout_or_stop_never_clicks(self):
         runner = SimpleNamespace(stop_event=threading.Event(), _region_click=Mock(), _handle_timeout=Mock())
         click_named_task(runner, {"task_title": "皇宫飞贼", "task_timeout": 0})

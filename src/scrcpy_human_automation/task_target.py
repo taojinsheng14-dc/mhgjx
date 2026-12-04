@@ -11,8 +11,6 @@ def task_body_box(image, result, title, min_confidence=0.70):
     height, width = image.shape[:2]
     lines = []
     for polygon, text, confidence in result or []:
-        if float(confidence) < min_confidence:
-            continue
         points = np.asarray(polygon)
         left, top = np.floor(points.min(axis=0)).astype(int)
         right, bottom = np.ceil(points.max(axis=0)).astype(int)
@@ -23,18 +21,24 @@ def task_body_box(image, result, title, min_confidence=0.70):
         patch = image[top:bottom, left:right].astype(float)
         blue, green, red = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
         is_heading = np.mean((green > 100) & (green > red * 1.35) & (green > blue * 1.35)) > 0.08
-        lines.append((left, top, right, bottom, re.sub(r"\s+", "", str(text)), is_heading))
-    matches = [line for line in lines if line[4] == title and line[5]]
+        normalized = re.sub(r"\s+", "", str(text))
+        lines.append((left, top, right, bottom, normalized, is_heading, float(confidence)))
+    matches = [line for line in lines if line[4] == title and line[5] and line[6] >= min_confidence]
     if len(matches) != 1:
         return None
     heading = matches[0]
-    boundary = min((line[1] for line in lines if line[5] and line[1] >= heading[3]), default=height)
+    # A weak heading cannot authorize a click, but it can veto crossing into another row.
+    boundary = min((line[1] for line in lines if (line[5] or line[4] == "师门任务")
+                    and line[1] >= heading[3]), default=height)
     bodies = [line for line in lines if not line[5] and line[1] >= heading[3]
               and line[3] < boundary and line[1] - heading[3] <= 100
               and abs(line[0] - heading[0]) <= 80]
     if not bodies:
         return None
-    return min(bodies, key=lambda line: line[1])[:4]
+    body = min(bodies, key=lambda line: line[1])
+    if body[6] < min_confidence or any(word in body[4] for word in ("师门", "师父")):
+        return None
+    return body[:4]
 
 
 def click_named_task(runner, step):
