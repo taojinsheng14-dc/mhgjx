@@ -231,6 +231,8 @@ class ToolboxApp(tk.Tk):
         ttk.Label(header, textvariable=self.device_status, style="Status.TLabel").pack(side="left", padx=20)
         ttk.Button(header, text="启动 scrcpy", command=self._start_scrcpy).pack(side="right")
         ttk.Button(header, text="测试开旗", command=self._test_flag).pack(side="right", padx=4)
+        self.preview_point_mode = tk.BooleanVar(value=False)
+        ttk.Checkbutton(header, text="预览取点", variable=self.preview_point_mode).pack(side="right", padx=4)
         ttk.Button(header, text="观察状态", command=self._observe_state_async).pack(side="right", padx=(0, 8))
         ttk.Button(header, text="刷新截图", command=self._capture_async).pack(side="right", padx=8)
         self.preview_toggle_button = ttk.Button(header, text="Show Preview", command=self._toggle_preview)
@@ -560,10 +562,32 @@ class ToolboxApp(tk.Tk):
     def _selection_start(self, event: tk.Event) -> None:
         if self.screen_image is None:
             return
+        if self.preview_point_mode.get():
+            self.drag_start = None
+            self._inspect_preview_point(event.x, event.y)
+            return
         self.drag_start = (event.x, event.y)
         if self.selection_id:
             self.canvas.delete(self.selection_id)
         self.selection_id = self.canvas.create_rectangle(event.x, event.y, event.x, event.y, outline="#ffbf3f", width=1)
+
+    def _inspect_preview_point(self, x: int, y: int) -> None:
+        if self.preview_photo is None:
+            return
+        ox, oy = self.preview_offset
+        width, height = self.preview_photo.width(), self.preview_photo.height()
+        self.canvas.delete("preview_point")
+        if not (0 <= x - ox < width and 0 <= y - oy < height):
+            self.selection_text.set("请点击截图内部，不是周围黑边")
+            return
+        image_h, image_w = self.screen_image.shape[:2]
+        px = (x - ox) * image_w // width
+        py = (y - oy) * image_h // height
+        label = f"手机原图坐标 ({px}, {py})"
+        self.canvas.create_line(x-9, y, x+9, y, fill="#ffbf3f", width=2, tags="preview_point")
+        self.canvas.create_line(x, y-9, x, y+9, fill="#ffbf3f", width=2, tags="preview_point")
+        self.selection_text.set(label)
+        self._log(label)
 
     def _selection_drag(self, event: tk.Event) -> None:
         if self.drag_start and self.selection_id:
