@@ -205,16 +205,8 @@ class GhostSafety:
         return True
 
     def eye_icon(self, image, step: dict):
-        region = RelativeRegion.from_ltrb(*step["click_region"])
-        # Find the icon near the configured box, but never move clicks outside it.
-        match = self.match(image, "天眼通符.png", [0.45, 0.68, 0.64, 0.91], 0.80)
-        if match is None:
-            return None
-        overlap = RelativeRegion.from_ltrb(
-            max(region.left, match.region.left), max(region.top, match.region.top),
-            min(region.right, match.region.right), min(region.bottom, match.region.bottom),
-        )
-        return overlap if overlap.width > 0.003 and overlap.height > 0.003 else None
+        match = self.match(image, "天眼通符.png", [0.475, 0.755, 0.885, 0.855], 0.84)
+        return match.region if match else None
 
     @staticmethod
     def eye_route(detail: str):
@@ -258,9 +250,9 @@ class GhostSafety:
             self.fail(step, f"开眼前未确认抓鬼任务及坐标，OCR={before!r}")
             return
         if box is None:
-            self.fail(step, "天眼图标未在配置点击范围内确认；可能道具栏移位或道具用尽，不盲点")
+            self.fail(step, "底部快捷栏未确认天眼图标，不盲点")
             return
-        self.r.log(f"开眼前坐标={coord}，天眼图标与用户点击范围交集已确认")
+        self.r.log(f"开眼前坐标={coord}，已定位当前快捷栏天眼：{box}")
         for attempt in range(2):
             if self.r.stop_event.is_set():
                 return

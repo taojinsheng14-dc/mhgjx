@@ -39,29 +39,15 @@
       "on_timeout": "pause"
     },
     {
-      "type": "region_click",
-      "label": "点飞行棋",
-      "pixel_point": [
-        1497,
-        963
-      ],
-      "screen_size": [
-        2608,
-        1200
-      ],
-      "point": [
-        0.5740030674846626,
-        0.8025
-      ],
+      "type": "wait_template_click",
+      "label": "识别快捷栏蓝旗并点击",
+      "template": "飞贼蓝旗.png",
+      "threshold": 0.92,
+      "timeout": 5.0,
+      "interval": 0.25,
+      "search_region": [0.475, 0.755, 0.885, 0.855],
+      "click_offset": [0, 0],
       "drift_px": 0,
-      "use_click_region": true,
-      "region": [
-        0.5740030674846626,
-        0.8025,
-        0.5740030674846626,
-        0.8025
-      ],
-      "padding_ratio": 0.0,
       "pre_delay": [
         0.15,
         0.45
@@ -117,8 +103,16 @@
       "threshold": 0.92,
       "timeout": 8.0,
       "interval": 0.25,
-      "search_region": [0.3834, 0.2667, 0.4985, 0.4667],
-      "click_offset": [-10.5, 54.5],
+      "search_region": [
+        0.3834,
+        0.2667,
+        0.4985,
+        0.4667
+      ],
+      "click_offset": [
+        -10.5,
+        54.5
+      ],
       "drift_px": 0,
       "pre_delay": [
         0.2,
