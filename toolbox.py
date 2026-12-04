@@ -24,6 +24,7 @@ if str(SRC) not in sys.path:
 
 from scrcpy_human_automation import AdbDevice, GameStateMachine, TemplateMatcher  # noqa: E402
 from scrcpy_human_automation.frame_source import ScrcpyVideoFrameSource  # noqa: E402
+from scrcpy_human_automation.humanizer import RelativeRegion  # noqa: E402
 from scrcpy_human_automation.runner import WorkflowRunner  # noqa: E402
 
 
@@ -229,6 +230,7 @@ class ToolboxApp(tk.Tk):
         self.device_status = tk.StringVar(value="正在检查设备...")
         ttk.Label(header, textvariable=self.device_status, style="Status.TLabel").pack(side="left", padx=20)
         ttk.Button(header, text="启动 scrcpy", command=self._start_scrcpy).pack(side="right")
+        ttk.Button(header, text="测试开旗", command=self._test_flag).pack(side="right", padx=4)
         ttk.Button(header, text="观察状态", command=self._observe_state_async).pack(side="right", padx=(0, 8))
         ttk.Button(header, text="刷新截图", command=self._capture_async).pack(side="right", padx=8)
         self.preview_toggle_button = ttk.Button(header, text="Show Preview", command=self._toggle_preview)
@@ -2051,6 +2053,67 @@ class ToolboxApp(tk.Tk):
         self.stop_event.set()
         self.stop_button.configure(state="disabled")
         self._log("正在停止流程...")
+
+    def _test_flag(self) -> None:
+        if self.worker and self.worker.is_alive():
+            messagebox.showinfo("测试开旗", "已有流程或测试正在运行。")
+            return
+        template = getattr(self, "_flag_test_template", None)
+        if template is None:
+            path = filedialog.askopenfilename(
+                title="选择正确旗帜的小图（只截旗帜图标）",
+                initialdir=self.templates_dir,
+                filetypes=[("PNG", "*.png")],
+            )
+            if not path:
+                return
+            template = Path(path)
+        self._log(f"测试开旗：{template.name}，只点一次，不传送")
+
+        def task() -> None:
+            source = None
+            try:
+                source = ScrcpyVideoFrameSource(self.device)
+                image = source.latest(max_age=0.3).image
+                if image.shape[:2] != (1200, 2608):
+                    self._thread_log("测试开旗：画面不是 2608×1200，未点击")
+                    return
+                title = self.templates_dir / "flag_map_title.png"
+                title_roi = RelativeRegion.from_ltrb(0.15, 0, 0.90, 0.40)
+
+                def window_open(frame):
+                    return self.matcher.find_template(title, 0.84, frame, search_region=title_roi)
+
+                if window_open(image):
+                    self._thread_log("测试开旗：旗窗已开，请手动关闭后重试")
+                    return
+                roi = RelativeRegion.from_ltrb(1250 / 2608, 910 / 1200, 2310 / 2608, 1025 / 1200)
+                started = time.monotonic()
+                match = self.matcher.find_template(template, 0.90, image, search_region=roi)
+                ms = (time.monotonic() - started) * 1000
+                if not match:
+                    self._thread_log(f"测试开旗：未找到指定旗帜，未点击，匹配 {ms:.0f}ms")
+                    return
+                x1, y1, x2, y2 = match.pixel_box
+                x, y = (x1 + x2) // 2, (y1 + y2) // 2
+                self.device.tap(x, y)
+                self._thread_log(f"测试开旗：点击 ({x},{y})，框={match.pixel_box}，分数={match.confidence:.3f}，匹配 {ms:.0f}ms")
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    if window_open(source.latest(max_age=0.3).image):
+                        self._flag_test_template = template
+                        self._thread_log("测试开旗：确认开窗。关闭窗口后可再次测试。")
+                        return
+                self._thread_log("测试开旗：已点旗，但未确认开窗；未补点。")
+            except Exception as exc:
+                self._thread_log(f"测试开旗失败：{exc}")
+            finally:
+                if source is not None:
+                    source.close()
+
+        self.worker = threading.Thread(target=task, daemon=True)
+        self.worker.start()
 
     def _start_scrcpy(self) -> None:
         try:
