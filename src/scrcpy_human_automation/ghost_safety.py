@@ -122,6 +122,10 @@ class GhostSafety:
                     self.teleport_regional(index)
                 else:
                     self.r.log("境外鬼坐标不完整，沿用原起飞寻路")
+        if role == "flag":
+            if self.r.flags.get("fly_station_after_battle"):
+                self.open_station_flag()
+            return False
         if role == "station":
             self.require_flag_window(step)
         return True
@@ -135,8 +139,6 @@ class GhostSafety:
             self.fly_on_sent = True
         if role == "fly_off" and self.r.flags.get("need_fly_mount_for_ghost"):
             self.fly_on_sent = False
-        if role == "flag" and self.r.flags.get("fly_station_after_battle"):
-            self.flag_open_requested = True
         if role == "station" and self.r.flags.get("fly_station_after_battle"):
             self.verify_station(step)
 
@@ -371,6 +373,18 @@ class GhostSafety:
     def regional_marker_matches(cls, actual, expected) -> bool:
         return all(abs(a - b) <= cls.REGIONAL_MARKER_TOLERANCE for a, b in zip(actual, expected))
 
+    def open_station_flag(self) -> None:
+        image = self.fresh()
+        if self.flag_window(image) or not self.normal_world(image):
+            raise TimeoutError("回驿站前未确认正常画面，不点击红旗")
+        match = self.match(image, "红旗.png", [0.475, 0.755, 0.885, 0.855], 0.92)
+        if not match:
+            raise TimeoutError("快捷栏未识别到回程红旗，不使用旧坐标")
+        if self.r.stop_event.is_set():
+            return
+        self.r._click_match(match, {"label": "回驿站识别红旗", "click_offset": [0, 0], "drift_px": 0})
+        self.flag_open_requested = True
+
     def require_flag_window(self, step: dict) -> None:
         if not self.r.flags.get("fly_station_after_battle"):
             return
@@ -478,8 +492,7 @@ class GhostSafety:
                 raise TimeoutError("无抓鬼任务但飞行状态无法确认，暂停人工处理，不补点飞行开关")
             self.r.log("两次确认无抓鬼任务，尝试飞棋返回后重新接取")
             self.r.flags["fly_station_after_battle"] = True
-            self.r._region_click(self.step("flag"))
-            self.flag_open_requested = True
+            self.open_station_flag()
             self.require_flag_window(self.step("station"))
             self.r._region_click(self.step("station"))
             self.verify_station(self.step("station"))

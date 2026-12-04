@@ -214,6 +214,19 @@ class SafetyTests(unittest.TestCase):
             self.s.open_eye(self.s.step("eye"))
         self.r._region_click.assert_called_once()
 
+    def test_station_flag_uses_red_template_and_never_old_coordinates(self):
+        self.r.flags["fly_station_after_battle"] = True
+        self.s.match = Mock(return_value=None)
+        with self.assertRaisesRegex(TimeoutError, "红旗"):
+            self.s.before(self.s.step("flag"))
+        self.assertEqual(self.s.match.call_args.args[1], "红旗.png")
+        self.r._click_match.assert_not_called()
+        self.r._region_click.assert_not_called()
+        self.s.match.return_value = Mock()
+        self.assertFalse(self.s.before(self.s.step("flag")))
+        self.r._click_match.assert_called_once()
+        self.assertTrue(self.s.flag_open_requested)
+
     def test_station_blocked_when_flag_window_missing(self):
         self.r.flags["fly_station_after_battle"] = True
         with self.assertRaises(GhostRecoveryRequired):
