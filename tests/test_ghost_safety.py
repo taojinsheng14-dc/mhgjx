@@ -142,9 +142,24 @@ class SafetyTests(unittest.TestCase):
 
     def test_other_map_keeps_flight_step(self):
         self.s.teleport_wuzhuang = Mock()
-        self.r.flag_details["need_fly_mount_for_ghost"] = "捉鬼 去大唐境外8,77处抓野鬼"
+        self.s.teleport_regional = Mock()
+        self.r.flag_details["need_fly_mount_for_ghost"] = "捉鬼 去建邺城8,77处抓野鬼"
         self.assertTrue(self.s.before(self.s.step("fly_on")))
         self.s.teleport_wuzhuang.assert_not_called()
+        self.s.teleport_regional.assert_not_called()
+
+    def test_regional_ghost_teleports_before_existing_flight_step(self):
+        self.s.teleport_regional = Mock()
+        self.r.flag_details["need_fly_mount_for_ghost"] = "捉鬼 去大唐境外400,60处抓野鬼"
+        self.assertTrue(self.s.before(self.s.step("fly_on")))
+        self.s.teleport_regional.assert_called_once_with(3)
+
+    def test_regional_unreliable_coordinate_preserves_existing_flight_step(self):
+        self.s.teleport_regional = Mock()
+        for text in ("40060处", "400,60附近"):
+            self.r.flag_details["need_fly_mount_for_ghost"] = f"捉鬼 去大唐境外{text}抓野鬼"
+            self.assertTrue(self.s.before(self.s.step("fly_on")))
+        self.s.teleport_regional.assert_not_called()
 
     def test_existing_precise_task_does_not_consume_eye(self):
         self.image = {"hud": True, "text": "捉鬼 去大唐境外123,57处抓野鬼"}

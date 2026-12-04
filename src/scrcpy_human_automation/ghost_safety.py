@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,8 @@ class GhostSafety:
     Only the workflow thread sends input. Recovery uses fresh device snapshots,
     not a negative result from the video cache, to select its next action.
     """
+
+    REGIONAL_LANDINGS = ((23, 101), (229, 108), (406, 55), (535, 109), (628, 72))
 
     def __init__(self, runner: WorkflowRunner, steps: list[dict], options: dict):
         self.r = runner
@@ -112,6 +115,12 @@ class GhostSafety:
                 self.r.flags["need_fly_mount_for_ghost"] = False
                 self.teleport_wuzhuang()
                 return False
+            if route and route.group(2) == "大唐境外":
+                index = self.nearest_regional_point(route.group(3)) if route.group(4) == "处" else None
+                if index is not None:
+                    self.teleport_regional(index)
+                else:
+                    self.r.log("境外鬼坐标不完整，沿用原起飞寻路")
         if role == "station":
             self.require_flag_window(step)
         return True
@@ -287,32 +296,67 @@ class GhostSafety:
             self.fail(step, f"开眼未确认成功，停止重复消耗；before={coord}, after={after}, OCR={detail!r}")
             return
 
-    def teleport_wuzhuang(self) -> None:
+    @classmethod
+    def nearest_regional_point(cls, coord_text: str) -> int | None:
+        match = re.fullmatch(r"([0-9]{1,3})[,，.．、]([0-9]{1,3})", coord_text)
+        if not match:
+            return None
+        x, y = map(int, match.groups())
+        return min(range(len(cls.REGIONAL_LANDINGS)), key=lambda i: (
+            (cls.REGIONAL_LANDINGS[i][0] - x) ** 2 + (cls.REGIONAL_LANDINGS[i][1] - y) ** 2
+        )) + 1
+
+    def teleport_regional(self, index: int) -> None:
+        name = f"境外{index}"
+        meta_path = self.r.templates_dir.with_name("templates_meta") / f"{name}.json"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            box = tuple(meta["pixel_box"])
+            left, top, right, bottom = box
+            if meta["source_screen_size"] != [2608, 1200] or not (
+                0 <= left < right <= 2608 and 0 <= top < bottom <= 1200
+                and all(type(v) is int for v in box)
+            ):
+                raise ValueError("invalid point box")
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise TimeoutError(f"{name}本机模板范围未确认，未开旗") from exc
+        landing = self.REGIONAL_LANDINGS[index - 1]
+        self.r.log(f"境外按鬼点直线距离选择{name}，预期落地={landing}")
+        self.teleport_wuzhuang(red=f"{name}.png", expected_box=box, landing=landing, label=name)
+
+    def teleport_wuzhuang(
+        self,
+        red="武装传送红点.png",
+        expected_box=(2103, 575, 2128, 584),
+        landing=(628, 72),
+        label="五庄观",
+    ) -> None:
         flag = "境外旗.png"
-        red = "武装传送红点.png"
         for template in (flag, red, "flag_map_title.png"):
             if not (self.r.templates_dir / template).is_file():
-                raise TimeoutError(f"五庄观传送缺少本机模板：{template}")
+                raise TimeoutError(f"{label}传送缺少本机模板：{template}")
         image = self.fresh()
         if image.shape[:2] != (1200, 2608) or self.flag_window(image) or not self.normal_world(image):
-            raise TimeoutError("五庄观传送前画面未确认，未点境外旗")
+            raise TimeoutError(f"{label}传送前画面未确认，未点境外旗")
         match = self.match(image, flag, [1250 / 2608, 910 / 1200, 2310 / 2608, 1025 / 1200], 0.95)
         if not match:
             raise TimeoutError("快捷栏未找到境外旗，未点击")
-        self.r._click_match(match, {"label": "五庄观打开境外旗", "click_offset": [0, 0], "drift_px": 0})
+        self.r._click_match(match, {"label": f"{label}打开境外旗", "click_offset": [0, 0], "drift_px": 0})
+        left, top, right, bottom = expected_box
+        roi = [(left - 4) / 2608, (top - 4) / 1200, (right + 4) / 2608, (bottom + 4) / 1200]
         deadline = time.monotonic() + 5
         while not self.r.stop_event.is_set() and time.monotonic() < deadline:
             image = self.fresh()
             if self.flag_window(image):
-                match = self.match(image, red, [0.80, 0.47, 0.83, 0.50], 0.95)
-                if match and match.pixel_box == (2103, 575, 2128, 584):
-                    self.r._click_match(match, {"label": "五庄观传送红点", "click_offset": [0, 0], "drift_px": 0})
+                match = self.match(image, red, roi, 0.95)
+                if match and match.pixel_box == expected_box:
+                    self.r._click_match(match, {"label": f"{label}传送红点", "click_offset": [0, 0], "drift_px": 0})
                     break
             self.r._interruptible_wait(0.25)
         else:
             if self.r.stop_event.is_set():
                 return
-            raise TimeoutError("五庄观红点未在预期旗窗位置确认，未传送")
+            raise TimeoutError(f"{label}红点未在预期旗窗位置确认，未传送")
         deadline = time.monotonic() + 10
         hud = RelativeRegion.from_ltrb(0.115, 0.02, 0.225, 0.135)
         while not self.r.stop_event.is_set() and time.monotonic() < deadline:
@@ -320,12 +364,13 @@ class GhostSafety:
             if not self.flag_window(image):
                 detail = self.r._ocr_image_detail(image, hud, 0.4)
                 text = re.sub(r"\s+", "", detail)
-                if "大唐境外" in text and re.search(r"(?<!\d)628[,，.．、]72(?!\d)", text):
-                    self.r.log("五庄观传送已确认：大唐境外(628,72)，继续任务寻路")
+                x, y = landing
+                if "大唐境外" in text and re.search(rf"(?<!\d){x}[,，.．、]{y}(?!\d)", text):
+                    self.r.log(f"{label}传送已确认：大唐境外{landing}，继续流程")
                     return
             self.r._interruptible_wait(0.35)
         if not self.r.stop_event.is_set():
-            raise TimeoutError("五庄观传送后未确认大唐境外(628,72)，不点击任务、不补传送")
+            raise TimeoutError(f"{label}传送后未确认大唐境外{landing}，不点击任务、不补传送")
 
     def require_flag_window(self, step: dict) -> None:
         if not self.r.flags.get("fly_station_after_battle"):
