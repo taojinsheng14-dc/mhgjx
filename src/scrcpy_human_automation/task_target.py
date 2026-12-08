@@ -41,6 +41,12 @@ def task_body_box(image, result, title, min_confidence=0.70):
               and abs(line[0] - heading[0]) <= 80]
     if not bodies:
         return None
+    if title == "皇宫飞贼":
+        route_lines = [line for line in bodies if line[6] >= 0.68
+                       and "去" in line[4] and re.search(r"\d{1,3}[,，、.]\d{1,3}", line[4])
+                       and not any(word in line[4] for word in ("师门", "师父"))]
+        if route_lines:
+            return min(route_lines, key=lambda line: line[1])[:4]
     if heading[4] != title:
         # A partial heading needs independent evidence in its own task row.
         bodies = [line for line in bodies if re.search(r"\d{1,3}[,，、.]\d{1,3}", line[4])]

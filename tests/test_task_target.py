@@ -68,6 +68,12 @@ class TaskTargetTests(unittest.TestCase):
             result[1] = (result[1][0], "药去大唐境外的（37,33）", .847)
             self.assertEqual(task_body_box(image, result, "皇宫飞贼")[1], 40)
 
+    def test_palace_prefers_route_over_low_confidence_battle_label(self):
+        image, result = self.scene(["皇宫飞贼", "师门任务"])
+        result[1] = (result[1][0], "战斗", .661)
+        result.append(([[10,65],[300,65],[300,85],[10,85]], "去傲来国的（100,111）缉", .692))
+        self.assertEqual(task_body_box(image, result, "皇宫飞贼")[1], 65)
+
     def test_timeout_or_stop_never_clicks(self):
         runner = SimpleNamespace(stop_event=threading.Event(), _region_click=Mock(), _handle_timeout=Mock())
         click_named_task(runner, {"task_title": "皇宫飞贼", "task_timeout": 0})
