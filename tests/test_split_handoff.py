@@ -1,12 +1,30 @@
 import sys
 import unittest
 from pathlib import Path
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from scrcpy_human_automation.split_handoff import Action, Handoff, Observation
+from scrcpy_human_automation.split_handoff import Action, Handoff, Observation, crop_game_panes, read_game_panes
 
 
 class SplitHandoffTests(unittest.TestCase):
+    def test_panes_and_local_click_coordinates(self):
+        report = """topResumedActivity=ActivityRecord{x u0 com.netease.mhxyzxqy/Game}
+CurrentConfiguration={mBounds=Rect(0, 1316 - 1200, 2608) mInSplitScreen=true}
+topResumedActivity=ActivityRecord{y u999 com.netease.mhxyhtb/Game}
+CurrentConfiguration={mBounds=Rect(0, 0 - 1200, 1292) mInSplitScreen=true}
+"""
+        panes = read_game_panes(report)
+        self.assertEqual(panes["A"].point(1073, 353), (1073, 1669))
+        self.assertEqual(panes["B"].point(1073, 353), (1073, 353))
+        with self.assertRaises(ValueError):
+            panes["B"].point(1073, 1316)
+        self.assertEqual(crop_game_panes(np.zeros((2608, 1200)), panes)["A"].shape, (1292, 1200))
+        with self.assertRaises(ValueError):
+            crop_game_panes(np.zeros((1200, 2608)), panes)
+        with self.assertRaises(ValueError):
+            read_game_panes(report.replace("mInSplitScreen=true", "mInSplitScreen=false"))
+
     def test_order_and_stop_after_rejoin(self):
         state = Handoff()
         observations = (

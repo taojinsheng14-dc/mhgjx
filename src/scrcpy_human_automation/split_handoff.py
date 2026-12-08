@@ -2,6 +2,53 @@
 
 from dataclasses import dataclass
 from enum import Enum, auto
+import re
+
+
+@dataclass(frozen=True)
+class Pane:
+    user: int
+    package: str
+    bounds: tuple[int, int, int, int]
+
+    def point(self, x: int, y: int) -> tuple[int, int]:
+        left, top, right, bottom = self.bounds
+        if not (0 <= x < right - left and 0 <= y < bottom - top):
+            raise ValueError("Point outside the bound game pane")
+        return left + x, top + y
+
+
+def read_game_panes(report: str) -> dict[str, Pane]:
+    panes = set()
+    current = None
+    for line in report.splitlines():
+        if "topResumedActivity=" in line:
+            current = re.search(r"\bu(\d+) (com\.netease\.mhxy(?:htb|zxqy))/", line)
+        elif current and "CurrentConfiguration=" in line:
+            bounds = re.search(r"mBounds=Rect\((\d+), (\d+) - (\d+), (\d+)\)", line)
+            if bounds and "mInSplitScreen=true" in line:
+                panes.add(Pane(int(current[1]), current[2], tuple(map(int, bounds.groups()))))
+            current = None
+    if len(panes) != 2:
+        raise ValueError("Expected exactly two split-screen game panes")
+    upper, lower = sorted(panes, key=lambda pane: pane.bounds[1])
+    if (upper.bounds[0] != lower.bounds[0] or upper.bounds[2] != lower.bounds[2]
+            or upper.bounds[1] >= upper.bounds[3] or lower.bounds[1] >= lower.bounds[3]
+            or upper.bounds[0] >= upper.bounds[2] or upper.bounds[3] > lower.bounds[1]
+            or (upper.user, upper.package) == (lower.user, lower.package)):
+        raise ValueError("Expected distinct, non-overlapping top and bottom game panes")
+    return {"A": lower, "B": upper}
+
+
+def crop_game_panes(frame, panes: dict[str, Pane]) -> dict:
+    height, width = frame.shape[:2]
+    crops = {}
+    for role, pane in panes.items():
+        left, top, right, bottom = pane.bounds
+        if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+            raise ValueError("Video frame does not match split-screen bounds")
+        crops[role] = frame[top:bottom, left:right]
+    return crops
 
 
 class Action(Enum):
