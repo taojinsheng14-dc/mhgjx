@@ -1,0 +1,35 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from scrcpy_human_automation.split_handoff import Action, Handoff, Observation
+
+
+class SplitHandoffTests(unittest.TestCase):
+    def test_order_and_stop_after_rejoin(self):
+        state = Handoff()
+        observations = (
+            (dict(a_at_zhongkui=True, a_leads_a_and_b=True, both_idle=True), ("A", Action.TRANSFER)),
+            (dict(b_transfer_prompt_from_a=True), ("B", Action.ACCEPT_LEADER)),
+            (dict(b_leads_a_and_b=True), ("A", Action.LEAVE)),
+            (dict(a_out_b_ready_to_accept=True), ("B", Action.ACCEPT_QUEST)),
+            (dict(b_new_quest_confirmed=True), ("B", Action.INVITE)),
+            (dict(a_invite_from_b=True), ("A", Action.ACCEPT_INVITE)),
+            (dict(b_leads_a_and_b=True), None),
+        )
+        for frame, (evidence, result) in enumerate(observations):
+            snapshot = Observation(True, **evidence)
+            self.assertEqual(state.observe(frame, snapshot), result)
+            self.assertIsNone(state.observe(frame, snapshot))
+        self.assertTrue(state.complete)
+        self.assertIsNone(state.observe(99, Observation(True, a_at_zhongkui=True)))
+
+    def test_never_leaves_before_transfer_is_verified(self):
+        state = Handoff()
+        ready = dict(a_at_zhongkui=True, a_leads_a_and_b=True, both_idle=True)
+        self.assertIsNone(state.observe(0, Observation(False, **ready)))
+        state.observe(1, Observation(True, **ready))
+        state.observe(2, Observation(True, b_transfer_prompt_from_a=True))
+        self.assertIsNone(state.observe(3, Observation(True, a_out_b_ready_to_accept=True)))
+        self.assertEqual(state.observe(4, Observation(True, b_leads_a_and_b=True)), ("A", Action.LEAVE))
