@@ -25,6 +25,7 @@ if str(SRC) not in sys.path:
 from scrcpy_human_automation import AdbDevice, GameStateMachine, TemplateMatcher  # noqa: E402
 from scrcpy_human_automation.frame_source import AdbFrameSource, ScrcpyVideoFrameSource  # noqa: E402
 from scrcpy_human_automation.humanizer import RelativeRegion  # noqa: E402
+from scrcpy_human_automation.split_handoff import run_team_panel_probe  # noqa: E402
 from scrcpy_human_automation.runner import WorkflowRunner  # noqa: E402
 
 
@@ -231,6 +232,7 @@ class ToolboxApp(tk.Tk):
         ttk.Label(header, textvariable=self.device_status, style="Status.TLabel").pack(side="left", padx=20)
         ttk.Button(header, text="启动 scrcpy", command=self._start_scrcpy).pack(side="right")
         ttk.Button(header, text="测试开旗", command=self._test_flag).pack(side="right", padx=4)
+        ttk.Button(header, text="分屏测试", command=self._test_split_panels).pack(side="right", padx=4)
         self.preview_point_mode = tk.BooleanVar(value=False)
         ttk.Checkbutton(header, text="预览取点", variable=self.preview_point_mode).pack(side="right", padx=4)
         ttk.Button(header, text="观察状态", command=self._observe_state_async).pack(side="right", padx=(0, 8))
@@ -2077,6 +2079,31 @@ class ToolboxApp(tk.Tk):
         self.stop_event.set()
         self.stop_button.configure(state="disabled")
         self._log("正在停止流程...")
+
+    def _test_split_panels(self) -> None:
+        if self.worker and self.worker.is_alive():
+            messagebox.showinfo("分屏测试", "已有流程或测试正在运行。")
+            return
+        self.stop_event = threading.Event()
+        stop = self.stop_event
+        self.stop_button.configure(state="normal")
+        self._log("分屏测试：只开关队伍面板，不转队、不接任务")
+
+        def task() -> None:
+            source = None
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+                source = ScrcpyVideoFrameSource(self.device)
+                run_team_panel_probe(self.device, source, RapidOCR(), stop, self._thread_log)
+            except Exception as exc:
+                self._thread_log(f"分屏测试停止：{exc}")
+            finally:
+                if source is not None:
+                    source.close()
+                self.events.put(("finished", None))
+
+        self.worker = threading.Thread(target=task, daemon=True)
+        self.worker.start()
 
     def _test_flag(self) -> None:
         if self.worker and self.worker.is_alive():

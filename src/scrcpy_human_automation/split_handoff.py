@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import Enum, auto
 import re
+import time
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,62 @@ def crop_game_panes(frame, panes: dict[str, Pane]) -> dict:
             raise ValueError("Video frame does not match split-screen bounds")
         crops[role] = frame[top:bottom, left:right]
     return crops
+
+
+def run_team_panel_probe(device, source, ocr, stop, log):
+    def layout():
+        return read_game_panes(device.run("shell", "dumpsys", "activity", "activities").stdout)
+
+    panes = layout()
+    if {pane.bounds for pane in panes.values()} != {(0, 0, 1200, 1292), (0, 1316, 1200, 2608)}:
+        raise ValueError("目前仅测试已校准的等比分屏")
+
+    def observe():
+        if stop.is_set():
+            raise InterruptedError("用户停止")
+        frame = source.latest(max_age=0.35)
+        crops = crop_game_panes(frame.image, panes)
+        rows = {role: ocr(crop)[0] or [] for role, crop in crops.items()}
+        return rows, frame.captured_at
+
+    def panel(rows, role):
+        return any(text == "队伍列表" and 450 < box[0][0] < 660 and 300 < box[0][1] < 420
+                   for box, text, _ in rows[role])
+
+    def entry(rows, role):
+        return any(text == "组队" and 790 < box[0][0] < 900 and 1100 < box[0][1] < 1210
+                   for box, text, _ in rows[role])
+
+    def tap(role, x, y):
+        if stop.is_set() or layout() != panes or stop.is_set():
+            raise InterruptedError("测试停止或分屏身份变化")
+        device.tap(*panes[role].point(x, y))
+        return time.monotonic()
+
+    def confirm(role, opened, sent_at):
+        other = "B" if role == "A" else "A"
+        for _ in range(3):
+            if stop.wait(0.3):
+                raise InterruptedError("用户停止")
+            rows, frame_at = observe()
+            if frame_at >= sent_at and panel(rows, role) == opened and not panel(rows, other):
+                if opened or entry(rows, role):
+                    return rows
+        raise TimeoutError(f"{role} 队伍面板未确认{'打开' if opened else '关闭'}，不补点")
+
+    for role in ("A", "B"):
+        rows, _ = observe()
+        for key in ("A", "B"):
+            if panel(rows, key) or not entry(rows, key) or any(
+                text == "系统消息" or "是否接受" in text or "指定为队长" in text or re.search(r"第\s*\d+\s*回合", text)
+                for _, text, _ in rows[key]
+            ):
+                raise ValueError(f"{key} 未确认在可测试主画面，未点击")
+        confirm(role, True, tap(role, 857, 1138))
+        log(f"分屏测试 {role}：队伍面板已打开，另一屏未打开")
+        confirm(role, False, tap(role, 1073, 353))
+        log(f"分屏测试 {role}：队伍面板已关闭")
+    log("分屏测试通过：上下屏均已开关队伍面板")
 
 
 class Action(Enum):
