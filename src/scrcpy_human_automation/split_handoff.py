@@ -108,6 +108,168 @@ def run_team_panel_probe(device, source, ocr, stop, log):
     log("分屏测试通过：上下屏均已开关队伍面板")
 
 
+def run_handoff_probe(device, source, ocr, stop, log, *, skip_quest=False):
+    """One calibrated A (lower) to B (upper) test; never enters combat."""
+    import cv2
+
+    def layout():
+        return read_game_panes(device.run("shell", "dumpsys", "activity", "activities").stdout)
+
+    panes = layout()
+    if (panes["A"].bounds, panes["B"].bounds) != ((0, 1316, 1200, 2608), (0, 0, 1200, 1292)):
+        raise ValueError("不是已校准的上下分屏")
+
+    def read(role, roi=None):
+        if stop.is_set() or layout() != panes:
+            raise InterruptedError("停止或分屏状态已改变")
+        frame = crop_game_panes(source.latest(max_age=.35).image, panes)[role]
+        if roi:
+            x, y, r, b = roi
+            records, _ = ocr(cv2.resize(frame[y:b, x:r], None, fx=2, fy=2))
+            return [(tuple((int(q[0] / 2) + x, int(q[1] / 2) + y) for q in box), t) for box, t, _ in records or []]
+        records, _ = ocr(frame)
+        return [(box, t) for box, t, _ in records or []]
+
+    def wait(role, predicate, label, seconds=8, roi=None):
+        deadline = time.monotonic() + seconds
+        while not stop.is_set() and time.monotonic() < deadline:
+            rows = read(role, roi)
+            if predicate(rows):
+                return rows
+            stop.wait(.3)
+        raise TimeoutError(f"{role}：未确认{label}，停止、不补点")
+
+    def has(rows, word, area=None):
+        return any(word in t and (area is None or area(box[0])) for box, t in rows)
+
+    def tap(role, x, y):
+        if stop.is_set() or layout() != panes or stop.is_set():
+            raise InterruptedError("停止或分屏状态已改变")
+        device.tap(*panes[role].point(x, y))
+
+    def pick(role, rows, labels, area=lambda q: True):
+        matches = [box for box, text in rows if text.strip() in labels and area(box[0])]
+        if len(matches) != 1:
+            raise TimeoutError(f"{role}：找不到唯一按钮 {labels}，未点击")
+        tap(role, *(int(sum(q[i] for q in matches[0]) / 4) for i in (0, 1)))
+
+    def quest(rows):
+        return any("鬼" in t and re.search(r"第\s*\d+\s*个", t) and box[0][0] > 850 for box, t in rows)
+
+    def leader(rows, name):
+        return has(rows, name, lambda q: 125 < q[0] < 250 and 710 < q[1] < 785)
+
+    def team(role):
+        rows = read(role)
+        if not has(rows, "队伍列表"):
+            if not has(rows, "组队", lambda q: 790 < q[0] < 900 and q[1] > 1100):
+                raise TimeoutError(f"{role}：未确认组队入口")
+            tap(role, 857, 1138)
+        return wait(role, lambda r: has(r, "队伍列表"), "队伍列表")
+
+    def attend(role):
+        rows = read(role)
+        if not has(rows, "每日活动"):
+            hits = [box for box, t in rows if t == "活动" and 380 < box[0][0] < 500 and 100 < box[0][1] < 180]
+            if len(hits) != 1:
+                raise TimeoutError(f"{role}：未确认活动入口")
+            box = hits[0]
+            tap(role, int(sum(q[0] for q in box) / 4), int(sum(q[1] for q in box) / 4) - 16)
+        rows = wait(role, lambda r: has(r, "每日活动"), "每日活动")
+        pick(role, rows, ("日常活动",), lambda q: q[0] < 300)
+        aliases = ("钟道捉鬼", "钟馗捉鬼", "钟馗抓鬼", "钟道抓鬼")
+        rows = wait(role, lambda r: any(t in aliases and 400 < box[0][0] < 850 for box, t in r), "钟馗活动卡")
+        cards = [box for box, t in rows if t in aliases and 400 < box[0][0] < 850]
+        if len(cards) != 1:
+            raise TimeoutError(f"{role}：钟馗活动卡不唯一")
+        x, y = cards[0][0]
+        pick(role, rows, ("参加",), lambda q: 100 < q[0] - x < 245 and abs(q[1] - y) < 22)
+
+    a, b = "一宝快乐起飞", "小定成"
+    initial = {role: read(role) for role in panes}
+    if any(has(rows, "是否接受") or has(rows, "系统消息") or any(
+            re.search(r"第\s*\d+\s*回合", t) for _, t in rows) for rows in initial.values()):
+        raise TimeoutError("请先回到无弹窗的非战斗主画面")
+    if not skip_quest and (quest(initial["A"]) or quest(initial["B"])):
+        raise TimeoutError("已有抓鬼任务，避免重复领取；可用跳过接任务模式")
+
+    rows = team("A")
+    if not leader(rows, a) or not has(rows, b, lambda q: 260 < q[0] and 710 < q[1] < 785):
+        raise TimeoutError("未确认下屏一宝快乐起飞带队且小定成在队")
+    if not skip_quest:
+        tap("A", 1073, 353)
+        wait("A", lambda r: not has(r, "队伍列表"), "队伍面板关闭")
+        attend("A")
+        wait("A", lambda r: has(r, "我帮你"), "钟馗领取对话（A 不领取）", 85)
+        rows = read("A")
+        if has(rows, "每日活动"):
+            tap("A", 1076, 354)
+            wait("A", lambda r: not has(r, "每日活动"), "活动窗关闭")
+
+        rows = team("A")
+    if not leader(rows, a):
+        raise TimeoutError("下屏一宝快乐起飞不是已确认的队长")
+    pick("A", rows, (b,), lambda q: 710 < q[1] < 785)
+    rows = wait("A", lambda r: has(r, "升为队长"), "转让选项")
+    pick("A", rows, ("升为队长",))
+    rows = wait("B", lambda r: has(r, "指定为队长"), "队长转让提示")
+    pick("B", rows, ("同意",), lambda q: q[1] > 980)
+    rows = wait("A", lambda r: has(r, "队伍列表") and leader(r, b), "小定成为队长")
+    pick("A", rows, ("离开队伍",))
+    wait("A", lambda r: has(r, "离开了队伍"), "A 已退队")
+    log("分屏交接：确认 B 成为队长，A 已退队")
+
+    if not skip_quest:
+        attend("B")
+        rows = wait("B", lambda r: has(r, "我帮你"), "领取选项", 65)
+        pick("B", rows, ("好的，我帮你。", "好的，我帮你", "好的,我帮你"), lambda q: q[0] > 650 and q[1] > 550)
+        rows = read("B")
+        if has(rows, "每日活动"):
+            tap("B", 1076, 354)
+            wait("B", lambda r: not has(r, "每日活动"), "活动窗关闭")
+        wait("B", quest, "B 接到抓鬼任务")
+    else:
+        log("分屏交接：按测试要求跳过领取")
+
+    tap("B", 1072, 1045)
+    for _ in range(12):
+        rows = wait("B", lambda r: has(r, "系统消息", lambda q: 500 < q[0] < 600)
+                    or has(r, "好友", lambda q: 150 < q[0] < 385 and 340 < q[1] < 430), "好友列表或系统消息")
+        if not has(rows, "系统消息", lambda q: 500 < q[0] < 600):
+            break
+        frame = crop_game_panes(source.latest(max_age=.35).image, panes)["B"]
+        color = [int(v) for v in frame[837, 710]]
+        if max(color) - min(color) < 6:
+            tap("B", 857, 423)
+            wait("B", lambda r: not has(r, "系统消息", lambda q: 500 < q[0] < 600), "系统消息关闭")
+            tap("B", 1072, 1045)
+        else:
+            pick("B", rows, ("下一条",))
+    else:
+        raise TimeoutError("系统消息处理次数到上限")
+    if not has(rows, "所有在线好友"):
+        pick("B", rows, ("好友",), lambda q: 270 < q[0] < 385 and 340 < q[1] < 395)
+        rows = wait("B", lambda r: has(r, "所有在线好友"), "好友分组")
+    if not has(rows, "最近组队"):
+        pick("B", rows, ("所有在线好友",), lambda q: 150 < q[0] < 430 and 440 < q[1] < 510)
+        rows = wait("B", lambda r: has(r, "最近组队"), "最近组队")
+    pick("B", rows, ("一键组队", "键组队"), lambda q: 230 < q[0] < 510 and 540 < q[1] < 625)
+    wait("A", lambda r: has(r, b) and has(r, "邀请你加入"), "来自小定成的组队邀请", roi=(650, 915, 1080, 1000))
+    rows = read("A")
+    pick("A", rows, ("接受",), lambda q: q[0] > 930 and 1000 < q[1] < 1090)
+    rows = team("A")
+    if not (leader(rows, b) and has(rows, "宝快乐起飞", lambda q: 260 < q[0] and 710 < q[1] < 785)):
+        raise TimeoutError("未确认 B 带队且 A 已归队")
+    tap("A", 1073, 353)
+    wait("A", lambda r: not has(r, "队伍列表"), "队伍面板关闭")
+    rows = read("B")
+    if has(rows, "最近组队"):
+        header_y = next(box[0][1] for box, text in rows if text == "好友")
+        tap("B", 1068, 398 if header_y >= 390 else 351)
+        wait("B", lambda r: not has(r, "最近组队"), "好友面板关闭")
+    log("分屏交接通过：B 带队、A 已归队，停在开眼前")
+
+
 class Action(Enum):
     TRANSFER = auto()
     ACCEPT_LEADER = auto()

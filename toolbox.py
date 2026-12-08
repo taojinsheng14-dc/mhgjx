@@ -25,7 +25,7 @@ if str(SRC) not in sys.path:
 from scrcpy_human_automation import AdbDevice, GameStateMachine, TemplateMatcher  # noqa: E402
 from scrcpy_human_automation.frame_source import AdbFrameSource, ScrcpyVideoFrameSource  # noqa: E402
 from scrcpy_human_automation.humanizer import RelativeRegion  # noqa: E402
-from scrcpy_human_automation.split_handoff import run_team_panel_probe  # noqa: E402
+from scrcpy_human_automation.split_handoff import run_handoff_probe, run_team_panel_probe  # noqa: E402
 from scrcpy_human_automation.runner import WorkflowRunner  # noqa: E402
 
 
@@ -233,6 +233,7 @@ class ToolboxApp(tk.Tk):
         ttk.Button(header, text="启动 scrcpy", command=self._start_scrcpy).pack(side="right")
         ttk.Button(header, text="测试开旗", command=self._test_flag).pack(side="right", padx=4)
         ttk.Button(header, text="分屏测试", command=self._test_split_panels).pack(side="right", padx=4)
+        ttk.Button(header, text="换队接任务测试", command=lambda: self._test_split_panels(handoff=True)).pack(side="right", padx=4)
         self.preview_point_mode = tk.BooleanVar(value=False)
         ttk.Checkbutton(header, text="预览取点", variable=self.preview_point_mode).pack(side="right", padx=4)
         ttk.Button(header, text="观察状态", command=self._observe_state_async).pack(side="right", padx=(0, 8))
@@ -2080,21 +2081,35 @@ class ToolboxApp(tk.Tk):
         self.stop_button.configure(state="disabled")
         self._log("正在停止流程...")
 
-    def _test_split_panels(self) -> None:
+    def _test_split_panels(self, handoff: bool = False) -> None:
         if self.worker and self.worker.is_alive():
             messagebox.showinfo("分屏测试", "已有流程或测试正在运行。")
             return
+        skip_quest = False
+        if handoff:
+            choice = messagebox.askyesnocancel(
+                "换队接任务测试",
+                "是：去钟馗、转队长、退队、B 接任务、重新组队。\n"
+                "否：只测转队长、退队和重新组队，不去钟馗也不接任务。\n"
+                "两种模式都停在开眼前。下屏一宝快乐起飞必须是队长，上屏是小定成。",
+            )
+            if choice is None:
+                return
+            skip_quest = not choice
         self.stop_event = threading.Event()
         stop = self.stop_event
         self.stop_button.configure(state="normal")
-        self._log("分屏测试：只开关队伍面板，不转队、不接任务")
+        self._log("开始分屏交接测试" if handoff else "分屏测试：只开关队伍面板，不转队、不接任务")
 
         def task() -> None:
             source = None
             try:
                 from rapidocr_onnxruntime import RapidOCR
                 source = ScrcpyVideoFrameSource(self.device)
-                run_team_panel_probe(self.device, source, RapidOCR(), stop, self._thread_log)
+                if handoff:
+                    run_handoff_probe(self.device, source, RapidOCR(), stop, self._thread_log, skip_quest=skip_quest)
+                else:
+                    run_team_panel_probe(self.device, source, RapidOCR(), stop, self._thread_log)
             except Exception as exc:
                 self._thread_log(f"分屏测试停止：{exc}")
             finally:
