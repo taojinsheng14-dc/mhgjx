@@ -4,10 +4,15 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from scrcpy_human_automation.split_handoff import Action, Handoff, Observation, crop_game_panes, read_game_panes
+from scrcpy_human_automation.split_handoff import Action, Handoff, Observation, crop_game_panes, invite_matches, read_game_panes
 
 
 class SplitHandoffTests(unittest.TestCase):
+    def test_invite_can_wrap_but_must_name_the_expected_player(self):
+        rows = [(None, "小定成（129级）邀请你"), (None, "加入他们的队伍，你是否接受？"), (None, "接受")]
+        self.assertTrue(invite_matches(rows, "小定成"))
+        self.assertFalse(invite_matches(rows, "其他人"))
+
     def test_panes_and_local_click_coordinates(self):
         report = """topResumedActivity=ActivityRecord{x u0 com.netease.mhxyzxqy/Game}
 CurrentConfiguration={mBounds=Rect(0, 1316 - 1200, 2608) mInSplitScreen=true}

@@ -108,6 +108,12 @@ def run_team_panel_probe(device, source, ocr, stop, log):
     log("分屏测试通过：上下屏均已开关队伍面板")
 
 
+def invite_matches(rows, name):
+    text = re.sub(r"\s+", "", "".join(text for _, text in rows))
+    return (name in text and "邀请" in text and "加入" in text
+            and "队伍" in text and "接受" in text)
+
+
 def run_handoff_probe(device, source, ocr, stop, log, *, skip_quest=False):
     """One calibrated A (lower) to B (upper) test; never enters combat."""
     import cv2
@@ -120,8 +126,8 @@ def run_handoff_probe(device, source, ocr, stop, log, *, skip_quest=False):
         raise ValueError("不是已校准的上下分屏")
 
     def read(role, roi=None):
-        if stop.is_set() or layout() != panes:
-            raise InterruptedError("停止或分屏状态已改变")
+        if stop.is_set():
+            raise InterruptedError("用户停止")
         frame = crop_game_panes(source.latest(max_age=.35).image, panes)[role]
         if roi:
             x, y, r, b = roi
@@ -254,8 +260,8 @@ def run_handoff_probe(device, source, ocr, stop, log, *, skip_quest=False):
         pick("B", rows, ("所有在线好友",), lambda q: 150 < q[0] < 430 and 440 < q[1] < 510)
         rows = wait("B", lambda r: has(r, "最近组队"), "最近组队")
     pick("B", rows, ("一键组队", "键组队"), lambda q: 230 < q[0] < 510 and 540 < q[1] < 625)
-    wait("A", lambda r: has(r, b) and has(r, "邀请你加入"), "来自小定成的组队邀请", roi=(650, 915, 1080, 1000))
-    rows = read("A")
+    rows = wait("A", lambda r: invite_matches(r, b), "来自小定成的组队邀请",
+                seconds=10, roi=(650, 910, 1130, 1085))
     pick("A", rows, ("接受",), lambda q: q[0] > 930 and 1000 < q[1] < 1090)
     rows = team("A")
     if not (leader(rows, b) and has(rows, "宝快乐起飞", lambda q: 260 < q[0] and 710 < q[1] < 785)):
