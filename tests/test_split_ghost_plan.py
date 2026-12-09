@@ -1,12 +1,26 @@
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from scrcpy_human_automation.split_ghost_plan import Progress, read_ring
+from scrcpy_human_automation.split_ghost_checkpoint import Checkpoint, Resume
 
 
 class SplitGhostPlanTests(unittest.TestCase):
+    def test_restart_preserves_pending_battle_and_requires_result(self):
+        original = Checkpoint(Progress.fresh(verified=True), "battle")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "progress.json"
+            original.save(path)
+            loaded = Checkpoint.load(path)
+        self.assertEqual(original, loaded)
+        self.assertEqual(loaded.decide(captain="A", rings=(1, 1), in_battle=True), Resume.WAIT_BATTLE)
+        self.assertEqual(loaded.decide(captain="A", rings=(1, 1), in_battle=False), Resume.VERIFY_REQUIRED)
+        self.assertEqual(loaded.decide(captain="A", rings=(1, 1), in_battle=False, result_confirmed=True), Resume.RECORD_RESULT)
+        self.assertEqual(loaded.decide(captain="B", rings=(1, 1), in_battle=True), Resume.VERIFY_REQUIRED)
+
     def test_schedule_and_rewards(self):
         progress = Progress.fresh(verified=True)
         rewards = []
