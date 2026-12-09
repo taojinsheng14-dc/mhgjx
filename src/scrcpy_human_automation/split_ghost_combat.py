@@ -32,14 +32,16 @@ def has_normal_task_hud(records):
 
 
 def route_row(rows, ring):
-    headings = [box for box, text, conf in rows if text.strip() in ("捉鬼", "抓鬼") and float(conf) >= .60]
+    headings = [box for box, text, conf in rows if text.strip() in ("捉鬼", "抓鬼") and float(conf) >= .55]
     if len(headings) != 1:
         return None
     top = headings[0][0][1]
     task = sorted(((box[0][1], box, text) for box, text, _ in rows if top < box[0][1] < top + 125),
                   key=lambda row: row[0])
-    title = next((i for i, (_, _, t) in enumerate(task)
-                  if read_ring(t) == ring or (i > 0 and read_ring(task[i - 1][2] + t) == ring)), None)
+    title = next((i for i, (y, box, t) in enumerate(task)
+                  if read_ring(t) == ring or any(
+                      abs(other_y - y) <= 8 and other[0][0] > box[0][0]
+                      and read_ring(t + suffix) == ring for other_y, other, suffix in task)), None)
     if title is None:
         return None
     for y, box, text in task[title + 1:]:
@@ -142,8 +144,16 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
 
     image = frame()
     if not team_panel(image):
-        choose(crop_rows(image, (790, 1100, 920, 1200), 2), ("组队",))
-        tap(857, 1138)
+        origin = (700, 980)
+        try:
+            box = choose(crop_rows(image, (700, 980, 1160, 1220), 2), ("组队",),
+                         lambda q: 80 < q[0] < 250 and 140 < q[1] < 205)
+        except ValueError:
+            image = crop_game_panes(matcher.screenshot(), panes)[captain]
+            origin = (0, 0)
+            box = choose(crop_rows(image, (0, 0, 1200, 1292)), ("组队",),
+                         lambda q: 780 < q[0] < 925 and 1100 < q[1] < 1200)
+        tap_box(box, origin, dy=-27)
         wait("队伍面板", 8, team_panel)
     panel_image = frame()
     roster = crop_rows(panel_image, (105, 320, 1090, 915), 2)
@@ -220,6 +230,11 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
     records = wait("当前抓鬼环数", 8, lambda im: (r if task_ring(r := rows(im)) else None))
     ring = task_ring(records)
     route = route_row(records, ring)
+    if not route:
+        fresh = crop_game_panes(matcher.screenshot(), panes)[captain]
+        fresh_rows = rows(fresh)
+        if task_ring(fresh_rows) == ring:
+            route = route_row(fresh_rows, ring)
     if not route:
         raise ValueError("未定位抓鬼任务正文，不点其他任务")
     log(f"分屏单只：{captain} 第 {ring} 只")
