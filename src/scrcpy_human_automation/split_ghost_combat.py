@@ -38,7 +38,8 @@ def route_row(rows, ring):
     top = headings[0][0][1]
     task = sorted(((box[0][1], box, text) for box, text, _ in rows if top < box[0][1] < top + 125),
                   key=lambda row: row[0])
-    title = next((i for i, (_, _, t) in enumerate(task) if read_ring(t) == ring), None)
+    title = next((i for i, (_, _, t) in enumerate(task)
+                  if read_ring(t) == ring or (i > 0 and read_ring(task[i - 1][2] + t) == ring)), None)
     if title is None:
         return None
     for y, box, text in task[title + 1:]:
@@ -55,7 +56,7 @@ def route_row(rows, ring):
 
 
 def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
-                     expected_rings=None, on_phase=None):
+                     expected_rings=None, on_phase=None, resume_accepted=False):
     import cv2
 
     names = {"eye": "split_eye.png", "fight": "split_ghost_fight.png", "round": "split_battle_round.png"}
@@ -144,15 +145,18 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
         choose(crop_rows(image, (790, 1100, 920, 1200), 2), ("组队",))
         tap(857, 1138)
         wait("队伍面板", 8, team_panel)
-    full = ocr(frame())[0] or []
+    panel_image = frame()
+    roster = crop_rows(panel_image, (105, 320, 1090, 915), 2)
     expected = {"A": "一宝快乐起飞", "B": "小定成"}[captain]
-    if not any(t == "队伍列表" for _, t, _ in full) or not any(
-            expected in t and 125 < box[0][0] < 250 and 710 < box[0][1] < 785 for box, t, _ in full):
+    if not team_panel(panel_image) or not any(
+            expected in t and 20 < box[0][0] < 145 and 390 < box[0][1] < 465 for box, t, _ in roster):
         raise ValueError("未核对到所选角色在队长位")
     tap(1073, 353)
     wait("队伍面板关闭", 8, lambda im: not team_panel(im))
     rings = current_rings()
-    if expected_rings is not None and any(ring is not None for ring in rings.values()):
+    if resume_accepted and (expected_rings is None or (rings["A"], rings["B"]) != expected_rings):
+        raise ValueError(f"实机环数 {rings} 未匹配已接断点，未重新领取")
+    if not resume_accepted and expected_rings is not None and any(ring is not None for ring in rings.values()):
         raise ValueError("连续测试起场时已有任务；不重新领取，也不把旧任务记入排班")
     if all(ring is None for ring in rings.values()):
         image = frame()

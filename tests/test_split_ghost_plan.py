@@ -48,6 +48,9 @@ class SplitGhostPlanTests(unittest.TestCase):
                 (target, "去长寿村124,57", ".89"),
                 (box(132, 94, 30), "处抓", ".88")]
         self.assertEqual(route_row(rows, 1), (target, "去长寿村124,57处抓"))
+        rows[1:2] = [(box(20, 75, 50), "钟道抓鬼", ".91"),
+                     (box(72, 76, 52), "（第1个）", ".91")]
+        self.assertEqual(route_row(rows, 1), (target, "去长寿村124,57处抓"))
 
     def test_restart_preserves_pending_battle_and_requires_result(self):
         original = Checkpoint(Progress.fresh(verified=True), "battle")
