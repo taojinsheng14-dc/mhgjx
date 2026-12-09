@@ -176,7 +176,8 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
                 panel = rows(pane)
                 if (not has_normal_task_hud(panel) or match(pane, "round")
                         or not any("任务" in t and t.strip() != "任务" for _, t, _ in panel)
-                        or any("鬼" in t for _, t, _ in panel)):
+                        or task_ring(panel) is not None
+                        or any("抓鬼" in t or "捉鬼" in t for _, t, _ in panel)):
                     raise ValueError(f"{role} 任务栏未确认无抓鬼任务，不重复领取")
         image = frame()
         box = choose(crop_rows(image, (330, 65, 535, 184), 2), ("活动",))
