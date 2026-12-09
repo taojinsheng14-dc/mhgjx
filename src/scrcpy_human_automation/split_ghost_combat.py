@@ -91,6 +91,12 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
         raise ValueError("未定位抓鬼任务正文，不点其他任务")
     log(f"分屏单只：{captain} 第 {ring} 只")
     if "附近" in route[1]:
+        image = frame()
+        if not match(image, "eye"):
+            dialog = ocr(image[980:1160])[0] or []
+            if any("帮我捉回来" in text for _, text, _ in dialog):
+                tap(600, 1050)
+                log("分屏单只：已清理钟馗领任务对话")
         tap_match(wait("天眼图标", 5, lambda im: match(im, "eye")))
         def opened(im):
             r = rows(im)
