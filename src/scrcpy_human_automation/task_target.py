@@ -43,7 +43,11 @@ def task_body_box(image, result, title, min_confidence=0.70):
         return None
     if title == "皇宫飞贼":
         route_lines = [line for line in bodies if line[6] >= 0.68
-                       and "去" in line[4] and re.search(r"\d{1,3}[,，、.]\d{1,3}", line[4])
+                       and "去" in line[4] and (
+                           re.search(r"\d{1,3}[,，、.]\d{1,3}", line[4])
+                           or (heading[4].startswith(title)
+                               and re.search(r"去[^（）()\d]{2,12}[（(]\d{2,6}[）)]", line[4]))
+                       )
                        and not any(word in line[4] for word in ("师门", "师父"))]
         if route_lines:
             return min(route_lines, key=lambda line: line[1])[:4]
