@@ -1,6 +1,7 @@
 """One live split-screen round, starting from an already accepted quest."""
 
 import re
+import random
 import time
 
 from .humanizer import RelativeRegion
@@ -19,16 +20,22 @@ def route_row(rows, ring):
     title = next((i for i, (_, _, t) in enumerate(task) if read_ring(t) == ring), None)
     if title is None:
         return None
-    for _, box, text in task[title + 1:]:
+    for y, box, text in task[title + 1:]:
         text = re.sub(r"\s+", "", text)
         if any(word in text for word in ("师门", "神器", "梦幻境", "师父")):
             break
-        if text.startswith("去") and re.search(r"\d{1,3}[,，、.]?\d{1,3}(?:附近|处)", text):
-            return box, text
+        if text.startswith("去"):
+            for other_y, other, suffix in task[title + 1:]:
+                if abs(other_y - y) <= 8 and 0 <= other[0][0] - max(p[0] for p in box) <= 22:
+                    text += re.sub(r"\s+", "", suffix)
+            if re.search(r"\d{1,3}[,，、.]?\d{1,3}(?:附近|处)", text):
+                return box, text
     return None
 
 
 def run_split_combat(device, source, ocr, stop, log, templates, captain):
+    import cv2
+
     names = {"eye": "split_eye.png", "fight": "split_ghost_fight.png", "round": "split_battle_round.png"}
     for name in names.values():
         if not (templates / name).is_file():
@@ -61,7 +68,29 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
         tap((x + r) // 2, (y + b) // 2)
 
     def rows(image):
-        return ocr(image[215:850, 870:1150])[0] or []
+        return crop_rows(image, (870, 215, 1170, 850), 2)
+
+    def crop_rows(image, bounds, scale=1):
+        x, y, right, bottom = bounds
+        crop = image[y:bottom, x:right]
+        if scale != 1:
+            crop = cv2.resize(crop, None, fx=scale, fy=scale)
+        found, _ = ocr(crop)
+        return [([(q[0] / scale, q[1] / scale) for q in box], text, confidence)
+                for box, text, confidence in found or []]
+
+    def choose(records, names, area=lambda pt: True):
+        hits = [b for b, t, _ in records if t.strip() in names and area(b[0])]
+        if len(hits) != 1:
+            raise ValueError(f"未确认唯一选项 {names}，不点击")
+        return hits[0]
+
+    def tap_box(box, origin=(0, 0), dy=0):
+        tap(origin[0] + int(sum(q[0] for q in box) / 4),
+            origin[1] + int(sum(q[1] for q in box) / 4) + dy)
+
+    def activity_open(image):
+        return any("每日活动" in t for _, t, _ in crop_rows(image, (480, 310, 740, 382), 2))
 
     def task_ring(records):
         return read_ring(" ".join(t for _, t, _ in records))
@@ -77,13 +106,78 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
             raise InterruptedError("用户停止")
         raise TimeoutError(f"未确认{label}，暂停，不补点")
 
+    def team_panel(im):
+        return any(t.strip() == "队伍列表" for _, t, _ in crop_rows(im, (470, 305, 740, 390), 2))
+
+    def current_rings():
+        all_panes = crop_game_panes(source.latest(max_age=.35).image, panes)
+        return {role: task_ring(rows(im)) for role, im in all_panes.items()}
+
     image = frame()
-    full = ocr(image)[0] or []
+    if not team_panel(image):
+        choose(crop_rows(image, (790, 1100, 920, 1200), 2), ("组队",))
+        tap(857, 1138)
+        wait("队伍面板", 8, team_panel)
+    full = ocr(frame())[0] or []
     expected = {"A": "一宝快乐起飞", "B": "小定成"}[captain]
     if not any(t == "队伍列表" for _, t, _ in full) or not any(
             expected in t and 125 < box[0][0] < 250 and 710 < box[0][1] < 785 for box, t, _ in full):
-        raise ValueError("请先打开所选队长的队伍面板；未核对到本机绑定角色在队长位")
+        raise ValueError("未核对到所选角色在队长位")
     tap(1073, 353)
+    wait("队伍面板关闭", 8, lambda im: not team_panel(im))
+    rings = current_rings()
+    if all(ring is None for ring in rings.values()):
+        image = frame()
+        # An unread quest is not proof of an empty task list.
+        for role, pane in crop_game_panes(source.latest(max_age=.35).image, panes).items():
+            panel = rows(pane)
+            if not any("师门任务" in t for _, t, _ in panel) or any("鬼" in t for _, t, _ in panel):
+                raise ValueError(f"{role} 任务栏未确认无抓鬼任务，不重复领取")
+        box = choose(crop_rows(image, (330, 65, 535, 184), 2), ("活动",))
+        tap_box(box, (330, 65), dy=-16)
+        wait("每日活动", 8, activity_open)
+        image = frame()
+        tap_box(choose(crop_rows(image, (145, 423, 290, 507), 2), ("日常活动",)), (145, 423))
+        aliases = ("钟道捉鬼", "钟馗捉鬼", "钟馗抓鬼", "钟道抓鬼")
+
+        def participation(im):
+            cards = crop_rows(im, (400, 438, 1060, 850), 2)
+            matches = [b for b, t, _ in cards if t.strip() in aliases]
+            if len(matches) != 1:
+                return None
+            x, y = matches[0][0]
+            matches = [b for b, t, _ in cards if t.strip() == "参加"
+                       and 100 < b[0][0] - x < 245 and abs(b[0][1] - y) < 22]
+            return matches[0] if len(matches) == 1 else None
+
+        tap_box(wait("钟馗活动卡的参加按钮", 8, participation), (400, 438))
+        log("分屏单只：已点钟馗参加")
+        close_at = time.monotonic() + random.uniform(9.5, 11.5)
+        close_sent = False
+
+        def accept(im):
+            nonlocal close_sent
+            records = crop_rows(im, (640, 780, 1170, 1120), 2)
+            hits = [b for b, t, _ in records if "好的" in t and "我帮你" in t]
+            if len(hits) == 1:
+                return hits[0]
+            if not close_sent and time.monotonic() >= close_at and activity_open(im):
+                close_sent = True
+                tap(1076, 354)
+            return None
+
+        tap_box(wait("钟馗领取选项", 120, accept), (640, 780))
+        image = frame()
+        if any("帮我捉回来" in text for _, text, _ in crop_rows(image, (80, 980, 1120, 1160), 2)):
+            tap(600, 1050)
+        if activity_open(frame()):
+            tap(1076, 354)
+            wait("活动窗关闭", 8, lambda im: not activity_open(im))
+        wait("队长的新任务环数", 12, lambda im: task_ring(rows(im)))
+        rings = current_rings()
+    if any(ring is None for ring in rings.values()):
+        raise ValueError(f"未确认双方任务环数：{rings}，不继续")
+    log(f"分屏两号任务环数：{rings}")
     records = wait("当前抓鬼环数", 8, lambda im: (r if task_ring(r := rows(im)) else None))
     ring = task_ring(records)
     route = route_row(records, ring)

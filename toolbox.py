@@ -2087,7 +2087,7 @@ class ToolboxApp(tk.Tk):
         if self.worker and self.worker.is_alive():
             messagebox.showinfo("分屏打一只", "已有流程或测试正在运行。")
             return
-        choice = messagebox.askyesnocancel("分屏打一只", "先打开已接任务的队长队伍面板。\n是：下屏 A；否：上屏 B。只打当前一只，不换队。")
+        choice = messagebox.askyesnocancel("分屏打一只", "两号先回到分屏主画面。\n是：下屏 A 带队；否：上屏 B 带队。自动接任务或接续当前任务，只打一只，不换队。")
         if choice is None:
             return
         self.stop_event = threading.Event()
