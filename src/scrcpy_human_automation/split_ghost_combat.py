@@ -170,11 +170,15 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
         raise ValueError("连续测试起场时已有任务；不重新领取，也不把旧任务记入排班")
     if all(ring is None for ring in rings.values()):
         image = frame()
-        # An unread quest is not proof of an empty task list.
-        for role, pane in crop_game_panes(source.latest(max_age=.35).image, panes).items():
-            panel = rows(pane)
-            if not any("师门任务" in t for _, t, _ in panel) or any("鬼" in t for _, t, _ in panel):
-                raise ValueError(f"{role} 任务栏未确认无抓鬼任务，不重复领取")
+        # Require two independent captures, not a specific unrelated quest title.
+        for _ in range(2):
+            for role, pane in crop_game_panes(matcher.screenshot(), panes).items():
+                panel = rows(pane)
+                if (not has_normal_task_hud(panel) or match(pane, "round")
+                        or not any("任务" in t and t.strip() != "任务" for _, t, _ in panel)
+                        or any("鬼" in t for _, t, _ in panel)):
+                    raise ValueError(f"{role} 任务栏未确认无抓鬼任务，不重复领取")
+        image = frame()
         box = choose(crop_rows(image, (330, 65, 535, 184), 2), ("活动",))
         tap_box(box, (330, 65), dy=-16)
         wait("每日活动", 8, activity_open)
