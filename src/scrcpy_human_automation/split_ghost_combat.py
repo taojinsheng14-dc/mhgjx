@@ -138,9 +138,21 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
     def team_panel(im):
         return any(t.strip() == "队伍列表" for _, t, _ in crop_rows(im, (470, 305, 740, 390), 2))
 
-    def current_rings():
-        all_panes = crop_game_panes(source.latest(max_age=.35).image, panes)
+    def current_rings(*, fresh=False):
+        image = matcher.screenshot() if fresh else source.latest(max_age=.35).image
+        all_panes = crop_game_panes(image, panes)
         return {role: task_ring(rows(im)) for role, im in all_panes.items()}
+
+    def verify_rings():
+        deadline = time.monotonic() + 12
+        observed = {"A": None, "B": None}
+        while not stop.is_set() and time.monotonic() < deadline:
+            observed = current_rings(fresh=True)
+            if all(v is not None for v in observed.values()):
+                if expected_rings is None or (observed["A"], observed["B"]) == expected_rings:
+                    return observed
+            stop.wait(.35)
+        return observed
 
     image = frame()
     if not team_panel(image):
@@ -163,7 +175,7 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
         raise ValueError("未核对到所选角色在队长位")
     tap(1073, 353)
     wait("队伍面板关闭", 8, lambda im: not team_panel(im))
-    rings = current_rings()
+    rings = verify_rings() if resume_accepted else current_rings()
     if resume_accepted and (expected_rings is None or (rings["A"], rings["B"]) != expected_rings):
         raise ValueError(f"实机环数 {rings} 未匹配已接断点，未重新领取")
     if not resume_accepted and expected_rings is not None and any(ring is not None for ring in rings.values()):
@@ -224,7 +236,7 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
             tap(1076, 354)
             wait("活动窗关闭", 8, lambda im: not activity_open(im))
         wait("队长的新任务环数", 12, lambda im: task_ring(rows(im)))
-        rings = current_rings()
+        rings = verify_rings()
     if any(ring is None for ring in rings.values()):
         raise ValueError(f"未确认双方任务环数：{rings}，不继续")
     if expected_rings is not None and (rings["A"], rings["B"]) != expected_rings:
