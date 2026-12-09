@@ -3,11 +3,22 @@
 import re
 import random
 import time
+from dataclasses import dataclass
 
 from .humanizer import RelativeRegion
 from .split_ghost_plan import read_ring
 from .split_handoff import crop_game_panes, read_game_panes
 from .vision import TemplateMatcher
+
+
+@dataclass(frozen=True)
+class RoundEvidence:
+    captain: str
+    rings: tuple[int, int]
+
+
+def has_normal_task_hud(records):
+    return any(t.strip() == "任务" and float(c) >= .60 for _, t, c in records)
 
 
 def route_row(rows, ring):
@@ -49,10 +60,14 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
     matcher = TemplateMatcher(device)
     anchor = {"eye": (.35, .73, .96, .91), "fight": (.62, .55, .98, .91), "round": (.30, .04, .72, .18)}
 
-    def frame():
+    def latest_panes():
         if stop.is_set():
             raise InterruptedError("用户停止")
-        return crop_game_panes(source.latest(max_age=.35).image, panes)[captain]
+        snapshot = source.latest(max_age=.35)
+        return snapshot.captured_at, crop_game_panes(snapshot.image, panes)
+
+    def frame():
+        return latest_panes()[1][captain]
 
     def match(image, key):
         return matcher.find_template(templates / names[key], .90, image,
@@ -206,18 +221,27 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
     wait("进入回合战斗", 30, lambda im: match(im, "round"))
     log("分屏单只：已确认进入战斗")
 
-    misses = 0
-    def settled(im):
-        nonlocal misses
-        if match(im, "round"):
-            misses = 0
-            return False
-        records = rows(im)
-        if task_ring(records) is not None or not any(t.strip() == "任务" and float(c) >= .60 for _, t, c in records):
-            misses = 0
-            return False
-        misses += 1
-        return misses >= 2
-
-    wait("退出回合且原抓鬼任务消失", 240, settled)
-    log(f"分屏单只结束：{captain} 第 {ring} 只；不自动接下一只或换队")
+    misses, last_frame = 0, -1
+    deadline = time.monotonic() + 240
+    while not stop.is_set() and time.monotonic() < deadline:
+        captured_at, images = latest_panes()
+        if captured_at > last_frame:
+            last_frame = captured_at
+            clear = True
+            for im in images.values():
+                records = rows(im)
+                if (match(im, "round") or not has_normal_task_hud(records)
+                        or any("抓鬼" in t or "捉鬼" in t for _, t, _ in records)):
+                    clear = False
+                    break
+            misses = misses + 1 if clear else 0
+            if misses >= 2:
+                if layout() != panes:
+                    raise InterruptedError("结算时分屏绑定变化，不记录结果")
+                evidence = RoundEvidence(captain, (rings["A"], rings["B"]))
+                log(f"分屏单只结束：两屏均确认退出回合且抓鬼任务消失；队长={captain}，接取环数={evidence.rings}")
+                return evidence
+        stop.wait(.4)
+    if stop.is_set():
+        raise InterruptedError("用户停止")
+    raise TimeoutError("未确认两屏退出回合且原抓鬼任务消失，暂停，不计数")
