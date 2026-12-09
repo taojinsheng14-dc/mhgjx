@@ -6,9 +6,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from scrcpy_human_automation.split_ghost_plan import Progress, read_ring
 from scrcpy_human_automation.split_ghost_checkpoint import Checkpoint, Resume
+from scrcpy_human_automation.split_ghost_combat import RoundEvidence, record_round_evidence, route_row
 
 
 class SplitGhostPlanTests(unittest.TestCase):
+    def test_live_settlement_preserves_swap_boundary(self):
+        progress = Progress(3, (3, 3), (3, 0))
+        waiting = Checkpoint(progress, "battle")
+        result, reward, following = record_round_evidence(waiting, RoundEvidence("A", (4, 4)))
+        self.assertIsNone(reward)
+        self.assertEqual((following.number, following.captain, following.skip_accept), (5, "B", "A"))
+        with self.assertRaises(ValueError):
+            record_round_evidence(result, RoundEvidence("A", (4, 4)))
+        with self.assertRaises(ValueError):
+            record_round_evidence(waiting, RoundEvidence("A", (4, 3)))
+
+    def test_route_with_string_confidence_and_split_suffix(self):
+        def box(x, y, width):
+            return [(x, y), (x + width, y), (x + width, y + 12), (x, y + 12)]
+        target = box(20, 95, 109)
+        rows = [(box(20, 50, 25), "捉鬼", ".95"),
+                (box(20, 75, 100), "钟道抓鬼（第1个）", ".91"),
+                (target, "去长寿村124,57", ".89"),
+                (box(132, 94, 30), "处抓", ".88")]
+        self.assertEqual(route_row(rows, 1), (target, "去长寿村124,57处抓"))
+
     def test_restart_preserves_pending_battle_and_requires_result(self):
         original = Checkpoint(Progress.fresh(verified=True), "battle")
         with TemporaryDirectory() as tmp:

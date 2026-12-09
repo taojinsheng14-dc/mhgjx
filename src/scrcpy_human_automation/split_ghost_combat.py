@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from .humanizer import RelativeRegion
 from .split_ghost_plan import read_ring
+from .split_ghost_checkpoint import Checkpoint
 from .split_handoff import crop_game_panes, read_game_panes
 from .vision import TemplateMatcher
 
@@ -15,6 +16,15 @@ from .vision import TemplateMatcher
 class RoundEvidence:
     captain: str
     rings: tuple[int, int]
+
+
+def record_round_evidence(checkpoint, evidence):
+    plan = checkpoint.progress.next_round()
+    if plan is None or checkpoint.phase != "battle":
+        raise ValueError("没有已标记进战的当前场次，不记账")
+    progress, reward = checkpoint.progress.record_completed(
+        plan, observed=evidence.rings, captain=evidence.captain, verified_battle_end=True)
+    return Checkpoint(progress), reward, progress.next_round()
 
 
 def has_normal_task_hud(records):
