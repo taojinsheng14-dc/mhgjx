@@ -26,7 +26,7 @@ from scrcpy_human_automation import AdbDevice, GameStateMachine, TemplateMatcher
 from scrcpy_human_automation.frame_source import AdbFrameSource, ScrcpyVideoFrameSource  # noqa: E402
 from scrcpy_human_automation.humanizer import RelativeRegion  # noqa: E402
 from scrcpy_human_automation.split_handoff import run_handoff_probe, run_team_panel_probe  # noqa: E402
-from scrcpy_human_automation.split_ghost_combat import run_split_combat  # noqa: E402
+from scrcpy_human_automation.split_ghost_combat import run_split_captain_block, run_split_combat  # noqa: E402
 from scrcpy_human_automation.runner import WorkflowRunner  # noqa: E402
 
 
@@ -236,6 +236,7 @@ class ToolboxApp(tk.Tk):
         ttk.Button(header, text="分屏测试", command=self._test_split_panels).pack(side="right", padx=4)
         ttk.Button(header, text="换队接任务测试", command=lambda: self._test_split_panels(handoff=True)).pack(side="right", padx=4)
         ttk.Button(header, text="分屏打一只", command=self._test_split_combat).pack(side="right", padx=4)
+        ttk.Button(header, text="分屏连续测试", command=lambda: self._test_split_combat(block=True)).pack(side="right", padx=4)
         self.preview_point_mode = tk.BooleanVar(value=False)
         ttk.Checkbutton(header, text="预览取点", variable=self.preview_point_mode).pack(side="right", padx=4)
         ttk.Button(header, text="观察状态", command=self._observe_state_async).pack(side="right", padx=(0, 8))
@@ -2083,11 +2084,21 @@ class ToolboxApp(tk.Tk):
         self.stop_button.configure(state="disabled")
         self._log("正在停止流程...")
 
-    def _test_split_combat(self) -> None:
+    def _test_split_combat(self, block: bool = False) -> None:
         if self.worker and self.worker.is_alive():
             messagebox.showinfo("分屏打一只", "已有流程或测试正在运行。")
             return
-        choice = messagebox.askyesnocancel("分屏打一只", "两号先回到分屏主画面。\n是：下屏 A 带队；否：上屏 B 带队。自动接任务或接续当前任务，只打一只，不换队。")
+        progress_path = self.templates_dir.parent / "state" / "split_ghost_progress.json"
+        if block:
+            prompt = ("按本机已结算记录继续；如果有未结算断点则暂停，不重新接任务。"
+                      if progress_path.is_file() else
+                      "仅在两号都确认下一次是第 1 环且均未接任务时启动。"
+                      " 下屏 A 带队，最多跑到第 5 场换队前。")
+            if not messagebox.askyesno("分屏连续测试", prompt):
+                return
+            choice = True
+        else:
+            choice = messagebox.askyesnocancel("分屏打一只", "两号先回到分屏主画面。\n是：下屏 A 带队；否：上屏 B 带队。自动接任务或接续当前任务，只打一只，不换队。")
         if choice is None:
             return
         self.stop_event = threading.Event()
@@ -2099,10 +2110,14 @@ class ToolboxApp(tk.Tk):
             try:
                 from rapidocr_onnxruntime import RapidOCR
                 source = ScrcpyVideoFrameSource(self.device)
-                run_split_combat(self.device, source, RapidOCR(), stop, self._thread_log,
-                                 self.templates_dir, "A" if choice else "B")
+                if block:
+                    run_split_captain_block(self.device, source, RapidOCR(), stop, self._thread_log,
+                                            self.templates_dir, progress_path, verified_fresh=True)
+                else:
+                    run_split_combat(self.device, source, RapidOCR(), stop, self._thread_log,
+                                     self.templates_dir, "A" if choice else "B")
             except Exception as exc:
-                self._thread_log(f"分屏打一只暂停：{exc}")
+                self._thread_log(f"分屏抓鬼暂停：{exc}")
             finally:
                 if source is not None:
                     source.close()

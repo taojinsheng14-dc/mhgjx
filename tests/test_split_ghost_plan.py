@@ -1,15 +1,33 @@
 import sys
 import unittest
 from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from scrcpy_human_automation.split_ghost_plan import Progress, read_ring
 from scrcpy_human_automation.split_ghost_checkpoint import Checkpoint, Resume
-from scrcpy_human_automation.split_ghost_combat import RoundEvidence, record_round_evidence, route_row
+from scrcpy_human_automation.split_ghost_combat import RoundEvidence, record_round_evidence, route_row, run_split_captain_block
 
 
 class SplitGhostPlanTests(unittest.TestCase):
+    def test_live_block_stops_at_first_swap_and_recovers_no_duplicate(self):
+        def play(*args, expected_rings, on_phase):
+            for phase in ("preparing", "accepted", "battle"):
+                on_phase(phase)
+            return RoundEvidence("A", expected_rings)
+        with TemporaryDirectory() as tmp, patch(
+            "scrcpy_human_automation.split_ghost_combat.run_split_combat", side_effect=play
+        ) as play_mock:
+            path = Path(tmp) / "progress.json"
+            for _ in range(2):
+                run_split_captain_block(None, None, None, Event(), lambda _: None, path.parent, path,
+                                        verified_fresh=True)
+            self.assertEqual(play_mock.call_count, 4)
+            self.assertEqual(Checkpoint.load(path).progress.completed, 4)
+            self.assertEqual(Checkpoint.load(path).progress.next_round().captain, "B")
+
     def test_live_settlement_preserves_swap_boundary(self):
         progress = Progress(3, (3, 3), (3, 0))
         waiting = Checkpoint(progress, "battle")

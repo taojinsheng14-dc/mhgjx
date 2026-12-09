@@ -54,7 +54,8 @@ def route_row(rows, ring):
     return None
 
 
-def run_split_combat(device, source, ocr, stop, log, templates, captain):
+def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
+                     expected_rings=None, on_phase=None):
     import cv2
 
     names = {"eye": "split_eye.png", "fight": "split_ghost_fight.png", "round": "split_battle_round.png"}
@@ -151,6 +152,8 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
     tap(1073, 353)
     wait("队伍面板关闭", 8, lambda im: not team_panel(im))
     rings = current_rings()
+    if expected_rings is not None and any(ring is not None for ring in rings.values()):
+        raise ValueError("连续测试起场时已有任务；不重新领取，也不把旧任务记入排班")
     if all(ring is None for ring in rings.values()):
         image = frame()
         # An unread quest is not proof of an empty task list.
@@ -191,7 +194,10 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
                 tap(1076, 354)
             return None
 
-        tap_box(wait("钟馗领取选项", 120, accept), (640, 780))
+        option = wait("钟馗领取选项", 120, accept)
+        if on_phase is not None:
+            on_phase("preparing")
+        tap_box(option, (640, 780))
         image = frame()
         if any("帮我捉回来" in text for _, text, _ in crop_rows(image, (80, 980, 1120, 1160), 2)):
             tap(600, 1050)
@@ -202,6 +208,10 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
         rings = current_rings()
     if any(ring is None for ring in rings.values()):
         raise ValueError(f"未确认双方任务环数：{rings}，不继续")
+    if expected_rings is not None and (rings["A"], rings["B"]) != expected_rings:
+        raise ValueError(f"两号实际环数 {rings} 与计划 {expected_rings} 不同，不开眼、不计数")
+    if on_phase is not None:
+        on_phase("accepted")
     log(f"分屏两号任务环数：{rings}")
     records = wait("当前抓鬼环数", 8, lambda im: (r if task_ring(r := rows(im)) else None))
     ring = task_ring(records)
@@ -229,6 +239,8 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
     tap(870 + int(sum(q[0] for q in box) / 4), 215 + int(sum(q[1] for q in box) / 4))
     tap_match(wait("抓鬼战斗按钮", 240, lambda im: match(im, "fight")))
     wait("进入回合战斗", 30, lambda im: match(im, "round"))
+    if on_phase is not None:
+        on_phase("battle")
     log("分屏单只：已确认进入战斗")
 
     misses, last_frame = 0, -1
@@ -255,3 +267,34 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
     if stop.is_set():
         raise InterruptedError("用户停止")
     raise TimeoutError("未确认两屏退出回合且原抓鬼任务消失，暂停，不计数")
+
+
+def run_split_captain_block(device, source, ocr, stop, log, templates, path, *, verified_fresh):
+    from .split_ghost_plan import Progress
+
+    checkpoint = Checkpoint.load(path) if path.is_file() else Checkpoint(Progress.fresh(verified=verified_fresh))
+    if checkpoint.phase != "ready":
+        raise ValueError(f"已有未结算断点（{checkpoint.phase}），不重新开轮")
+    first = checkpoint.progress.next_round()
+    if first is None:
+        return
+    if first.captain != "A" or first.skip_accept is not None:
+        log("到达换队边界，自动换队尚未接入；不点击")
+        return
+    while not stop.is_set():
+        plan = checkpoint.progress.next_round()
+        if plan is None or plan.captain != first.captain or plan.skip_accept is not None:
+            log(f"已停在下一场排班边界：{plan}；未自动换队")
+            return
+        def save_phase(phase):
+            nonlocal checkpoint
+            candidate = Checkpoint(checkpoint.progress, phase)
+            candidate.save(path)
+            checkpoint = candidate
+        log(f"分屏连测：第 {plan.number} 场，A 带队，预期两号环数 {plan.expected_rings}")
+        evidence = run_split_combat(device, source, ocr, stop, log, templates, plan.captain,
+                                    expected_rings=plan.expected_rings, on_phase=save_phase)
+        candidate, _, following = record_round_evidence(checkpoint, evidence)
+        candidate.save(path)
+        checkpoint = candidate
+        log(f"分屏已记账：完成 {checkpoint.progress.completed} 场，带队 {checkpoint.progress.leads}；下一场 {following}")

@@ -25,7 +25,7 @@ class Checkpoint:
     phase: str = "ready"
 
     def __post_init__(self):
-        if self.phase not in ("ready", "accepted", "battle"):
+        if self.phase not in ("ready", "preparing", "accepted", "battle"):
             raise ValueError("Unknown checkpoint phase")
         if self.phase != "ready" and self.progress.next_round() is None:
             raise ValueError("No pending round")
@@ -38,6 +38,8 @@ class Checkpoint:
         plan = self.progress.next_round()
         if plan is None:
             return Resume.FINISHED
+        if self.phase == "preparing":
+            return Resume.VERIFY_REQUIRED
         if self.phase == "ready":
             if not in_battle and not result_confirmed and rings == self.progress.rings:
                 return Resume.NEXT_ROUND
