@@ -10,7 +10,7 @@ from .vision import TemplateMatcher
 
 
 def route_row(rows, ring):
-    headings = [box for box, text, conf in rows if text.strip() in ("捉鬼", "抓鬼") and conf >= .60]
+    headings = [box for box, text, conf in rows if text.strip() in ("捉鬼", "抓鬼") and float(conf) >= .60]
     if len(headings) != 1:
         return None
     top = headings[0][0][1]
@@ -113,7 +113,7 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain):
             misses = 0
             return False
         records = rows(im)
-        if task_ring(records) is not None or not any(t.strip() == "任务" and c >= .60 for _, t, c in records):
+        if task_ring(records) is not None or not any(t.strip() == "任务" and float(c) >= .60 for _, t, c in records):
             misses = 0
             return False
         misses += 1
