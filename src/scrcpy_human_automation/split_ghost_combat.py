@@ -155,6 +155,15 @@ def run_split_combat(device, source, ocr, stop, log, templates, captain, *,
         return observed
 
     image = frame()
+    if resume_accepted and expected_rings is not None:
+        image = crop_game_panes(matcher.screenshot(), panes)[captain]
+        expected = expected_rings[0 if captain == "A" else 1]
+        if task_ring(rows(image)) == expected and any(
+                "帮我捉回来" in text for _, text, _ in crop_rows(image, (80, 980, 1120, 1160), 2)):
+            tap(600, 1050)
+            log("分屏接续：已清理上次领取留下的钟馗对话")
+            stop.wait(.4)
+            image = frame()
     if not team_panel(image):
         origin = (700, 980)
         try:
