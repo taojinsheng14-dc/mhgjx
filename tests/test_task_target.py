@@ -74,8 +74,8 @@ class TaskTargetTests(unittest.TestCase):
         result.append(([[10,65],[300,65],[300,85],[10,85]], "去傲来国的（100,111）缉", .692))
         self.assertEqual(task_body_box(image, result, "皇宫飞贼")[1], 65)
 
-    def test_palace_accepts_missing_comma_only_with_full_heading_prefix(self):
-        for heading, allowed in [("皇宫飞贼千年蛇蝎", True), ("几宫飞贼", False)]:
+    def test_palace_accepts_missing_comma_when_both_title_characters_are_visible(self):
+        for heading, allowed in [("皇宫飞贼千年蛇蝎", True), ("几宫飞贼", True), ("飞", False)]:
             image, result = self.scene([heading, "师门任务"])
             result[1] = (result[1][0], "去宝象国的（3812）缉", .778)
             self.assertEqual(task_body_box(image, result, "皇宫飞贼") is not None, allowed)
